@@ -1,5 +1,13 @@
 <!DOCTYPE html>
 <!-- V178: Histórico consulta postagens diretamente no Supabase por NF+filial para definir coletado -->
+<!-- V206: contas travadas por empresa (bbb = BB Baterias · bbdi = Equipatech) também ficam sem a opção de ver/assinar romaneios da outra empresa (aba Assinar/Confirmar retirada e Geral bipado) -->
+<!-- V205: Histórico geral — as listas de retiradas e de cancelamentos passam a ser guardadas por 5 min e buscadas em paralelo (antes eram baixadas inteiras, uma após a outra, a CADA abertura/página/filtro); o botão Atualizar continua forçando dados novos -->
+<!-- V204: janela da carga reduzida de 90 para 30 dias (os 2 dias de folga cobrem o filtro "Últimos 30 dias" do Resumo) -->
+<!-- V203: ECONOMIA DE TRÁFEGO DO SUPABASE (o projeto passou de 5 GB de egress no plano Free) — a carga da Central agora traz só os últimos 90 dias de romaneios/postagens (+ romaneios ainda abertos), recarga completa a cada 30 min (era 15); romaneios mais antigos são buscados sob demanda (filtro de data da aba Romaneio e abertura pelo Histórico) -->
+<!-- V202: corrige "Supabase HTTP 401 — JWT expired" persistente: com 2+ abas/janelas da Central abertas, a aba que renovava o login invalidava o token da outra (refresh token é de uso único) e a outra ficava sem conseguir renovar; agora as abas compartilham o login renovado, renovam antes de vencer e, se a sessão realmente acabou, pedem novo login em vez de ficar tentando -->
+<!-- V201: (c) login por conta: bbb@bbdi.com.br entra direto na BB Baterias (1020) e bbdi@bbdi.com.br direto na Equipatech (0101/0102), sem escolher e sem trocar de empresa dentro do sistema; (a) aba Romaneio abre já filtrando "Não assinados" (abertos + pendentes de assinatura; dá para trocar para Todos/Assinados); (b) bipagem: botão ✕ para excluir uma linha bipada antes de gravar -->
+<!-- V200: corrige "duplicate key … ux_postagens_rastreio" (HTTP 409) ao salvar/editar postagens — se o rastreio já está gravado para a MESMA NF/romaneio (ex.: gravação anterior que o navegador deu como falha), a Central reconhece e conclui em vez de errar; se está em outra NF/romaneio, informa exatamente qual; um erro numa postagem não trava mais o salvamento das outras; edição com erro volta ao valor anterior -->
+<!-- V199: avisos (alert) agora aparecem também como faixa vermelha fixa quando o navegador bloqueia as caixas de diálogo — era por isso que o pessoal via só o status e nenhum alerta -->
 <!-- V198: a consulta da NF na bipagem tem tempo limite (8 s por fonte, 30 s no total): se a internet/Supabase não responde, mostra o erro em vez de ficar eternamente em "Consultando NF…"; o agente local (127.0.0.1) só é usado se ativado no PC (localStorage ce_agente_local=1) -->
 <!-- V197: Painel da Operação — o filtro COLABORADOR agora é livre para todos os usuários (antes ficava travado no nome do login, ex.: "Operador BBDI"); cada pessoa escolhe o próprio nome e a escolha fica lembrada neste navegador. Definir metas continua só para ADMIN -->
 <!-- V196: corrige o erro "Romaneio ... está assinado e não aceita novas NFs" na RETIRA com assinatura manual (grava as postagens ANTES de marcar o romaneio como assinado) -->
@@ -2992,6 +3000,7 @@
       <div class="field" style="min-width:220px;margin-left:10px;">
         <label>Status</label>
         <select id="filtro-status-romaneios">
+          <option value="nao_assinado" selected>Não assinados</option>
           <option value="todos">Todos</option>
           <option value="aberto">Abertos</option>
           <option value="aguardando_assinatura">Pendente de assinatura</option>
@@ -2999,7 +3008,7 @@
         </select>
       </div>
     </div>
-    <div class="cutoff-note">Use o filtro de data para consultar os romaneios criados em qualquer dia.</div>
+    <div class="cutoff-note">Use o filtro de data para consultar os romaneios criados em qualquer dia. "Todos os dias" lista os últimos 30 dias; para um dia mais antigo, escolha a data (ele é buscado na hora).</div>
     <div id="lista-romaneios"></div>
    </div>
    <div id="romaneio-detalhe" style="display:none;">
@@ -3482,10 +3491,26 @@
     CE_RENOVANDO=ceRenovarSessaoInterno().finally(()=>{CE_RENOVANDO=null;});
     return CE_RENOVANDO;
   }
+  // V202: lê a sessão que outra aba/janela possa ter renovado (o localStorage é compartilhado entre as abas).
+  function ceSessaoArmazenada(){
+    try{const j=JSON.parse(localStorage.getItem('ce_auth_session_v1')||'null');return j&&j.access_token?j:null;}catch(e){return null;}
+  }
+  function ceSessaoValida(j,folgaSeg){
+    if(!j||!j.access_token)return false;
+    const exp=Number(j.expires_at||0);
+    return !exp||exp>Math.floor(Date.now()/1000)+(folgaSeg||30);
+  }
   async function ceRenovarSessaoInterno(){
     const sess=window.CE_AUTH?.session;
-    const refresh=sess?.refresh_token;
     window.CE_AUTH_FALHA_REDE=false;
+    // 1) outra aba já renovou? Então só adota o login novo (NÃO gasta o refresh token, que é de uso único).
+    const arm=ceSessaoArmazenada();
+    if(arm&&arm.access_token!==sess?.access_token&&ceSessaoValida(arm,30)){
+      window.CE_AUTH.session=arm;
+      return true;
+    }
+    // 2) usa o refresh token mais novo que existir (memória ou armazenado)
+    const refresh=(arm&&arm.refresh_token)||sess?.refresh_token;
     if(!refresh)return false;
     try{
       const r=await fetch(CE_OP_SB_URL+'/auth/v1/token?grant_type=refresh_token',{
@@ -3493,12 +3518,30 @@
         body:JSON.stringify({refresh_token:refresh}),cache:'no-store'
       });
       const j=await r.json().catch(()=>null);
-      if(!r.ok||!j?.access_token)return false;
+      if(!r.ok||!j?.access_token){
+        // 3) falhou (ex.: outra aba usou o token ao mesmo tempo): confere de novo se já há login novo armazenado
+        const arm2=ceSessaoArmazenada();
+        if(arm2&&arm2.access_token!==sess?.access_token&&ceSessaoValida(arm2,30)){window.CE_AUTH.session=arm2;return true;}
+        return false;
+      }
       window.CE_AUTH.session=j;
       try{localStorage.setItem('ce_auth_session_v1',JSON.stringify(j));}catch(e){}
       return true;
     }catch(e){console.error('[AUTH REFRESH]',e);window.CE_AUTH_FALHA_REDE=true;return false;}
   }
+  // V202: quando outra aba renova o login, esta aba adota o novo na hora.
+  window.addEventListener('storage',function(ev){
+    if(ev.key!=='ce_auth_session_v1'||!ev.newValue)return;
+    try{const j=JSON.parse(ev.newValue);if(j&&j.access_token&&window.CE_AUTH&&window.CE_AUTH.session)window.CE_AUTH.session=j;}catch(e){}
+  });
+  // V202: renova ANTES de vencer (a cada 60 s confere; se faltar menos de 5 min, renova).
+  setInterval(function(){
+    try{
+      const j=window.CE_AUTH&&window.CE_AUTH.session; if(!j||!j.access_token)return;
+      const exp=Number(j.expires_at||0); if(!exp)return;
+      if(exp-Math.floor(Date.now()/1000)<300)ceRenovarSessao();
+    }catch(e){}
+  },60000);
   window.CE_RENOVAR_SESSAO=ceRenovarSessao;
   async function ceOpReq(method,path,body,prefer='',tentativa=0){
     const r=await fetch(CE_OP_SB_URL+'/rest/v1/'+path,{
@@ -3646,7 +3689,14 @@
      feitas por outros usuários. Gravação compara com o último estado conhecido e envia só o diferente. */
   const CE_SNAP={rom:new Map(),post:new Map()};
   const CE_SYNC={cursorRom:null,cursorPost:null,ultimoSync:0,ultimoFull:0,voo:null,primeira:true};
-  const CE_FULL_RELOAD_MS=15*60*1000;
+  const CE_FULL_RELOAD_MS=30*60*1000;      // V203: era 15 min
+  const CE_EXTRA={rom:new Set(),post:new Set()};   // V203: o que foi trazido sob demanda (fora da janela) — preservado nas recargas completas
+  const CE_JANELA_DIAS=32;                  // V204: carga completa só dos últimos 30 dias (+2 de folga) e romaneios abertos; o resto é buscado sob demanda
+  function ceJanelaIni(){
+    const d=new Date(Date.now()-CE_JANELA_DIAS*86400000);
+    const dia=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit'}).format(d);
+    return {dia,ts:dia+'T00:00:00-03:00'};
+  }
   const CE_MIN_INTERVALO_MS=20*1000;
   const CE_ROM_COLS='id,codigo,empresa,filial,transportadora,data,status,criado_em,atualizado_em,assinado_em,motorista_nome,motorista_cpf';
   const CE_POST_COLS='id,romaneio_id,empresa,filial,nf,chave_nfe,rastreio,pedido,cliente_nome,transporte_original,transporte_romaneio,volume,bipador,embalador,status,divergencia,bipada_em,criado_em,atualizado_em,coleta_em';
@@ -3713,10 +3763,23 @@
     counters.postagem=postagens.length;
   }
   async function ceCargaCompleta(){
-    const [rs,ps]=await Promise.all([
-      ceOpPaginar('romaneios?select='+CE_ROM_COLS+'&order=criado_em.asc,id.asc'),
-      ceOpPaginar('postagens?select='+CE_POST_COLS+'&order=criado_em.asc,id.asc')
+    const J=ceJanelaIni();
+    const [rs,ps0]=await Promise.all([
+      // V203: romaneios da janela OU ainda não assinados (abertos/pendentes nunca ficam de fora)
+      ceOpPaginar('romaneios?select='+CE_ROM_COLS+'&or=(data.gte.'+J.dia+',status.neq.assinado)&order=criado_em.asc,id.asc'),
+      ceOpPaginar('postagens?select='+CE_POST_COLS+'&criado_em=gte.'+encodeURIComponent(J.ts)+'&order=criado_em.asc,id.asc')
     ]);
+    // postagens de romaneios ainda abertos que são mais antigos que a janela
+    let ps=ps0;
+    try{
+      const jaTem=new Set(ps0.map(x=>x.romaneio_id));
+      const velhosAbertos=rs.filter(r=>r.data&&r.data<J.dia&&String(r.status||'').toLowerCase()!=='assinado'&&!jaTem.has(r.id)).map(r=>r.id);
+      for(let i=0;i<velhosAbertos.length;i+=30){
+        const lote=await ceOpPaginar('postagens?select='+CE_POST_COLS+'&romaneio_id=in.('+velhosAbertos.slice(i,i+30).join(',')+')&order=criado_em.asc,id.asc');
+        const ids=new Set(ps.map(x=>x.id));
+        ps=ps.concat(lote.filter(x=>!ids.has(x.id)));
+      }
+    }catch(e){console.warn('[V203] postagens de romaneios abertos antigos',e);}
     const porUuid=new Map();
     const novosRom=rs.map(x=>{const r=ceMapRom(x);porUuid.set(x.id,r);return r;});
     const novasPost=ps.map(x=>{
@@ -3725,6 +3788,13 @@
       if(rom&&!rom.itens.includes(p.id))rom.itens.push(p.id);
       return p;
     });
+    // V203: mantém o que foi buscado sob demanda (dias antigos que o operador está consultando)
+    try{
+      const uuidsNovos=new Set(novosRom.map(r=>r.uuid)),postNovas=new Set(novasPost.map(p=>p.uuid||p.id));
+      const porU=new Map(novosRom.map(r=>[r.uuid,r]));
+      romaneios.filter(r=>CE_EXTRA.rom.has(r.uuid)&&!uuidsNovos.has(r.uuid)).forEach(r=>{novosRom.push(r);porU.set(r.uuid,r);});
+      postagens.filter(p=>CE_EXTRA.post.has(p.uuid||p.id)&&!postNovas.has(p.uuid||p.id)).forEach(p=>novasPost.push(p));
+    }catch(e){console.warn('[V203] preservar romaneios antigos',e);}
     // Só troca a memória depois de a carga inteira ter dado certo.
     romaneios=novosRom;postagens=novasPost;
     CE_SNAP.rom.clear();CE_SNAP.post.clear();
@@ -3740,6 +3810,48 @@
   function cePostSujo(p){
     try{return CE_SNAP.post.get(p.uuid||p.id)!==ceStable(ceOpPostDb(p));}catch(e){return false;}
   }
+  // V203: traz para a memória romaneios (e as postagens deles) fora da janela de 90 dias.
+  // filtro: {data:'YYYY-MM-DD'} ou {codigo:'RM-0001'}. Não apaga nada, só acrescenta o que faltar.
+  async function ceCarregarRomaneiosAntigos(filtro){
+    let q='romaneios?select='+CE_ROM_COLS+'&order=criado_em.asc,id.asc';
+    if(filtro&&filtro.data)q+='&data=eq.'+encodeURIComponent(filtro.data);
+    else if(filtro&&filtro.codigo)q+='&codigo=eq.'+encodeURIComponent(filtro.codigo)+'&limit=5';
+    else return 0;
+    const rs=await ceOpPaginar(q);
+    if(!rs.length)return 0;
+    const porUuid=new Map();let novos=0;
+    for(const x of rs){
+      let r=romaneios.find(a=>a.uuid===x.id);
+      if(!r){r=ceMapRom(x);romaneios.push(r);ceMarcarRomLimpo(r);novos++;}
+      CE_EXTRA.rom.add(x.id);
+      porUuid.set(x.id,r);
+    }
+    for(let i=0;i<rs.length;i+=30){
+      const ids=rs.slice(i,i+30).map(x=>x.id);
+      const ps=await ceOpPaginar('postagens?select='+CE_POST_COLS+'&romaneio_id=in.('+ids.join(',')+')&order=criado_em.asc,id.asc');
+      for(const x of ps){
+        if(postagens.some(p=>p.uuid===x.id||p.id===x.id))continue;
+        const rom=porUuid.get(x.romaneio_id);
+        const p=ceMapPost(x,rom);
+        postagens.push(p);ceMarcarPostLimpo(p);CE_EXTRA.post.add(x.id);
+        if(rom&&!rom.itens.includes(p.id))rom.itens.push(p.id);
+      }
+    }
+    return novos;
+  }
+  window.ceGarantirRomaneioCarregado=async function(codigo){
+    const c=String(codigo||'').trim();
+    if(!c||romaneios.some(r=>String(r.id)===c))return true;
+    try{await ceCarregarRomaneiosAntigos({codigo:c});}catch(e){console.warn('[V203] romaneio antigo',e);return false;}
+    return romaneios.some(r=>String(r.id)===c);
+  };
+  window.ceCarregarRomaneiosDoDia=async function(dataISO){
+    const J=ceJanelaIni();
+    if(!dataISO||dataISO>=J.dia)return 0;
+    const n=await ceCarregarRomaneiosAntigos({data:dataISO});
+    if(n){try{ceRecalcContadores();}catch(e){}}
+    return n;
+  };
   async function ceCargaDelta(){
     const qR='romaneios?select='+CE_ROM_COLS+'&order=atualizado_em.asc,id.asc'+(CE_SYNC.cursorRom?'&atualizado_em=gt.'+encodeURIComponent(CE_SYNC.cursorRom):'');
     const qP='postagens?select='+CE_POST_COLS+'&order=atualizado_em.asc,id.asc'+(CE_SYNC.cursorPost?'&atualizado_em=gt.'+encodeURIComponent(CE_SYNC.cursorPost):'');
@@ -3807,6 +3919,11 @@
         console.error('[SUPABASE OPERACIONAL] Falha ao carregar',e);
         window.CE_CARGA_OK=false;
         const semDados=!romaneios.length&&!postagens.length;
+        if(e&&Number(e.status)===401){
+          // V202: sessão realmente expirada (a renovação automática já foi tentada)
+          try{showToast('Sua sessão expirou. Aperte F5 e entre novamente para voltar a atualizar os dados.');}catch(_){}
+          return false;
+        }
         try{showToast('Falha ao atualizar do Supabase: '+(e.message||e)+(semDados?'':' — mantendo os dados já carregados.'));}catch(_){}
         if(semDados&&CE_SYNC.primeira)alert('Não foi possível carregar Romaneios/Postagens do Supabase.\n\nNenhum dado local será usado.\n\n'+(e.message||e));
         return false;
@@ -3917,8 +4034,86 @@
     }
     if(erros.length)throw new Error('Postagem(ns) não gravada(s): '+erros.slice(0,5).join(' | ')+(erros.length>5?' (+'+(erros.length-5)+')':''));
     if(!pend.length)return;
-    await ceOpUpsert('postagens',pend.map(x=>x.row),true);
-    pend.forEach(x=>{CE_SNAP.post.set(x.row.id,x.h);x.p.criado_em=x.row.criado_em;x.p.bipada_em=x.row.bipada_em;});
+    const marcar=x=>{CE_SNAP.post.set(x.row.id,x.h);x.p.criado_em=x.row.criado_em;x.p.bipada_em=x.row.bipada_em;};
+    try{
+      await ceOpUpsert('postagens',pend.map(x=>x.row),true);
+      pend.forEach(marcar);
+    }catch(e){
+      if(!ceEhConflitoRastreio(e))throw e;
+      // V200: um rastreio repetido derruba o lote inteiro no Postgres. Grava uma a uma para que as demais passem
+      // e só a(s) problemática(s) sejam apontadas.
+      const falhas=[];
+      for(const x of pend){
+        try{await ceOpUpsert('postagens',[x.row],true);marcar(x);}
+        catch(e2){
+          let msg=String(e2?.message||e2);
+          if(ceEhConflitoRastreio(e2)){
+            try{
+              const donos=(await ceAcharPostagensPorRastreio(x.row.rastreio)).filter(d=>String(d.id)!==String(x.row.id));
+              if(donos.length)msg='o rastreio '+x.row.rastreio+' já pertence à NF '+donos.map(d=>d.nf+' ('+ceNomeRomaneioPorUuid(d.romaneio_id)+')').join(', ');
+            }catch(_){}
+          }
+          falhas.push((x.p.nf||'SEM NF')+': '+msg);
+        }
+      }
+      if(falhas.length)throw new Error('Não gravou: '+falhas.slice(0,5).join(' | ')+(falhas.length>5?' (+'+(falhas.length-5)+')':''));
+    }
+  }
+
+  // V200: conflito de rastreio (índice único ux_postagens_rastreio) -----------------------------
+  function ceEhConflitoRastreio(e){
+    return !!e && Number(e.status)===409 && /rastreio/i.test(String(e.message||''));
+  }
+  async function ceAcharPostagensPorRastreio(rast){
+    const v=String(rast||'').trim();
+    if(!v)return [];
+    const cols='id,nf,chave_nfe,romaneio_id,status,coleta_em,filial,criado_em,bipada_em';
+    let r=await ceOpReq('GET','postagens?select='+cols+'&rastreio=eq.'+encodeURIComponent(v)+'&limit=10');
+    if(!Array.isArray(r)||!r.length){
+      const alnum=v.replace(/[^A-Za-z0-9]/g,'');
+      if(alnum)r=await ceOpReq('GET','postagens?select='+cols+'&rastreio=ilike.'+encodeURIComponent(alnum)+'&limit=10');
+    }
+    return Array.isArray(r)?r:[];
+  }
+  function ceNomeRomaneioPorUuid(uuid){
+    const u=String(uuid||'').trim();
+    if(!u)return 'sem romaneio';
+    const r=(romaneios||[]).find(x=>String(x.uuid||'').trim()===u);
+    return r?String(r.id):('romaneio '+u.slice(0,8));
+  }
+  // Tenta resolver o conflito. Retorna {ok:true} (NF já gravada / adotada) ou {ok:false,msg}.
+  async function ceResolverConflitoRastreio(item,payload){
+    const rast=payload.rastreio;
+    const lista=(await ceAcharPostagensPorRastreio(rast)).filter(x=>String(x.id)!==String(payload.id));
+    if(!lista.length)return {ok:false,msg:'o rastreio '+rast+' já existe no banco (ux_postagens_rastreio), mas o registro dono dele não foi encontrado — rode o diagnóstico SQL'};
+    const dig=v=>String(v||'').replace(/\D/g,'').replace(/^0+/,'');
+    const mesmaNF=x=>dig(x.nf)===dig(payload.nf)&&(!x.chave_nfe||!payload.chave_nfe||String(x.chave_nfe)===String(payload.chave_nfe));
+    const iguais=lista.filter(mesmaNF);
+    if(iguais.length!==1||lista.length!==1){
+      const d=lista.map(x=>'NF '+x.nf+' em '+ceNomeRomaneioPorUuid(x.romaneio_id)).join(', ');
+      return {ok:false,msg:'o rastreio '+rast+' já está em uso por outra postagem ('+d+')'};
+    }
+    const ex=iguais[0];
+    const mesmoRom=String(ex.romaneio_id||'')===String(payload.romaneio_id||'');
+    if(!mesmoRom&&ex.romaneio_id){
+      return {ok:false,msg:'a NF '+payload.nf+' (rastreio '+rast+') já está gravada em '+ceNomeRomaneioPorUuid(ex.romaneio_id)+' (status '+(ex.status||'—')+'). Remova-a de lá antes de incluir neste romaneio'};
+    }
+    // mesma NF e (mesmo romaneio ou sem romaneio): reaproveita o registro existente e atualiza os dados
+    const p2={...payload,id:ex.id,criado_em:ex.criado_em||payload.criado_em,bipada_em:ex.bipada_em||payload.bipada_em};
+    const ret=await ceOpUpsert('postagens',[p2]);
+    if(!(Array.isArray(ret)&&ret.length===1))return {ok:false,msg:'o Supabase não confirmou a atualização do registro já existente'};
+    const velho=String(item.uuid||'');
+    item.uuid=ex.id;item.criado_em=p2.criado_em;item.bipada_em=p2.bipada_em;item.ce_adotada=true;
+    CE_SNAP.post.set(ex.id,ceStable(p2));
+    // evita duas linhas para o mesmo registro na memória
+    const outras=(postagens||[]).filter(x=>x!==item&&String(x.uuid||'')===String(ex.id));
+    if(outras.length){
+      const ids=new Set(outras.map(x=>x.id));
+      postagens=postagens.filter(x=>!outras.includes(x));
+      (romaneios||[]).forEach(r=>{if(Array.isArray(r.itens))r.itens=r.itens.filter(i=>!ids.has(i)||i===item.id);});
+    }
+    console.warn('[POSTAGENS] rastreio '+rast+' já estava gravado (registro '+ex.id+', antes '+velho+') — reaproveitado.');
+    return {ok:true};
   }
 
   async function ceSalvarSomentePostagensNovas(itens){
@@ -3941,6 +4136,15 @@
           falhas.push({item,erro:'Supabase não confirmou a gravação'});
         }
       }catch(e){
+        if(ceEhConflitoRastreio(e)){
+          try{
+            const r=await ceResolverConflitoRastreio(item,ceOpPostDb(item));
+            if(r.ok){gravadas.push(item);continue;}
+            falhas.push({item,erro:r.msg});continue;
+          }catch(e2){
+            falhas.push({item,erro:String(e?.message||e)+' | verificação falhou: '+String(e2?.message||e2)});continue;
+          }
+        }
         falhas.push({item,erro:String(e?.message||e)});
       }
     }
@@ -4359,6 +4563,7 @@ window.ceAdicionarPostagensNaBaseNativa = async function(romaneioId, itens){
   }
 
   function confirmarTrocaFilial(valor){
+    {const _tr=window.ceFilialTravadaAtual&&window.ceFilialTravadaAtual(); if(_tr&&valor!==_tr){fecharModalTrocarFilial();return;}}
     if(!valor || valor === startupFilialSelecionada){
       fecharModalTrocarFilial();
       return;
@@ -6385,8 +6590,16 @@ window.ceAdicionarPostagensNaBaseNativa = async function(romaneioId, itens){
       const nf=ov.querySelector('#ce-ed-nf').value.trim(), chave=ov.querySelector('#ce-ed-chave').value.trim(), rast=ov.querySelector('#ce-ed-rastreio').value.trim(), transporte=ov.querySelector('#ce-ed-transporte').value.trim(), bipador=ov.querySelector('#ce-ed-bipador').value, embalador=ov.querySelector('#ce-ed-embalador').value, volume=Math.max(1,parseInt(ov.querySelector('#ce-ed-volume').value)||1);
       if(!nf) throw new Error('Informe a NF.'); if(chave && chave.replace(/\D/g,'').length!==44) throw new Error('A chave NF-e deve ter 44 dígitos.'); if(!bipador) throw new Error('Selecione o Bipador.'); if(!embalador) throw new Error('Selecione o Embalador.');
       const aplicar=o=>{if(!o)return;o.nf=nf;o.chave=chave;o.chave_nfe=chave;o.rastreio=rast;o.transporte=transporte;o.transporte_original=o.transporte_original||transporte;o.bipador=bipador;o.embalador=embalador;o.volumes=volume;o.volume=volume;};
+      const antes=ref.p?{...ref.p}:null;
       aplicar(ref.p);
-      await Promise.all([savePostagens(),saveRomaneios()]); fechar(); showToast('Postagem atualizada'); renderAll();
+      try{
+        await Promise.all([savePostagens(),saveRomaneios()]);
+      }catch(errSalvar){
+        // V200: desfaz a edição na memória; senão a linha "suja" volta a falhar em TODO salvamento seguinte
+        if(antes&&ref.p){Object.keys(ref.p).forEach(k=>{if(!(k in antes))delete ref.p[k];});Object.assign(ref.p,antes);}
+        throw errSalvar;
+      }
+      fechar(); showToast('Postagem atualizada'); renderAll();
       if(romaneioVisualizandoId && romaneios.find(r=>r.id===romaneioVisualizandoId)) abrirVisualizarRomaneio(romaneioVisualizandoId);
       atualizarRomaneioAberto();
     }});
@@ -6780,12 +6993,13 @@ $$('[data-ciencia-transporte]',host).forEach(btn=>{
   function renderListaRomaneios(){
     const host = $('#lista-romaneios');
     const empresa = obterEmpresaAtual();
-    const filtroStatus = $('#filtro-status-romaneios')?.value || 'todos';
+    const filtroStatus = $('#filtro-status-romaneios')?.value || 'nao_assinado';
 
     // A aba Romaneio é a consulta central: abertos, pendentes de assinatura e assinados.
     let lista = romaneios.filter(r=>r.empresa===empresa);
     if(filtroDataRomaneios) lista = lista.filter(r=>r.data_iso===filtroDataRomaneios);
-    if(filtroStatus!=='todos') lista = lista.filter(r=>r.status===filtroStatus);
+    if(filtroStatus==='nao_assinado') lista = lista.filter(r=>r.status!=='assinado');
+    else if(filtroStatus!=='todos') lista = lista.filter(r=>r.status===filtroStatus);
 
     const qtdAbertos=lista.filter(r=>r.status==='aberto').length;
     const qtdPendentes=lista.filter(r=>r.status==='aguardando_assinatura').length;
@@ -6793,7 +7007,7 @@ $$('[data-ciencia-transporte]',host).forEach(btn=>{
     $('#sub-romaneios').textContent = empresa.toUpperCase()+' · '+lista.length+' romaneio(s) · '+qtdAbertos+' aberto(s) · '+qtdPendentes+' pendente(s) · '+qtdAssinados+' assinado(s)';
 
     if(lista.length===0){
-      const statusTxt={todos:'',aberto:' aberto',aguardando_assinatura:' pendente de assinatura',assinado:' assinado'}[filtroStatus]||'';
+      const statusTxt={todos:'',nao_assinado:' não assinado',aberto:' aberto',aguardando_assinatura:' pendente de assinatura',assinado:' assinado'}[filtroStatus]||'';
       const textoData=filtroDataRomaneios?' nesta data.':'.';
       host.innerHTML='<div class="card empty"><div class="big">🚚</div>Nenhum romaneio'+statusTxt+' de '+empresa+textoData+'</div>';
       return;
@@ -8710,7 +8924,11 @@ $$('[data-ciencia-transporte]',host).forEach(btn=>{
       filtroDataRomaneios = dataHojeISO();
       input.value = filtroDataRomaneios;
     }
-    input.addEventListener('change', ()=>{filtroDataRomaneios=input.value;renderListaRomaneios();});
+    input.addEventListener('change', async ()=>{
+      filtroDataRomaneios=input.value;
+      try{if(filtroDataRomaneios&&window.ceCarregarRomaneiosDoDia){const host=$('#lista-romaneios');if(host)host.innerHTML='<div class="card empty">Carregando romaneios do dia…</div>';await window.ceCarregarRomaneiosDoDia(filtroDataRomaneios);}}catch(e){console.warn('[V203] dia antigo',e);}
+      renderListaRomaneios();
+    });
     $('#btn-romaneios-hoje')?.addEventListener('click', ()=>{filtroDataRomaneios=dataHojeISO();input.value=filtroDataRomaneios;renderListaRomaneios();});
     $('#btn-romaneios-todos')?.addEventListener('click', ()=>{filtroDataRomaneios='';input.value='';renderListaRomaneios();});
     $('#filtro-status-romaneios')?.addEventListener('change', ()=>renderListaRomaneios());
@@ -9860,8 +10078,8 @@ $$('[data-ciencia-transporte]',host).forEach(btn=>{
    </div>
    <div class="ce-op-gridwrap">
     <table class="ce-op-table">
-     <thead><tr><th>NF</th><th>CHAVE / RASTREIO</th><th>PEDIDO</th><th>TRANSPORTE</th><th>EMBALADOR</th><th>VOLUME</th><th>STATUS</th></tr></thead>
-     <tbody id="ce-op-tbody"><tr><td colspan="7" class="ce-op-empty">Bipe a primeira chave NF-e para iniciar.</td></tr></tbody>
+     <thead><tr><th>NF</th><th>CHAVE / RASTREIO</th><th>PEDIDO</th><th>TRANSPORTE</th><th>EMBALADOR</th><th>VOLUME</th><th>STATUS</th><th class="ce-op-acao-th"></th></tr></thead>
+     <tbody id="ce-op-tbody"><tr><td colspan="8" class="ce-op-empty">Bipe a primeira chave NF-e para iniciar.</td></tr></tbody>
     </table>
    </div>
    <div class="ce-op-footer">
@@ -11043,7 +11261,7 @@ async function finalizarRomaneioColeta(){
  let abertaAntes=false;
  function zerarSessao(){
    const tb=document.getElementById('ce-op-tbody');
-   if(tb)tb.innerHTML='<tr><td colspan="7" class="ce-op-empty" style="text-align:center;padding:58px;color:#788893">Bipe a primeira chave NF-e para iniciar.</td></tr>';
+   if(tb)tb.innerHTML='<tr><td colspan="8" class="ce-op-empty" style="text-align:center;padding:58px;color:#788893">Bipe a primeira chave NF-e para iniciar.</td></tr>';
    const c=document.getElementById('ce-op-contador');if(c)c.textContent='0';
    const s=document.getElementById('ce-op-status');if(s)s.textContent='Aguardando leitura';
    const k=document.getElementById('ce-op-chave');if(k){k.value='';k.disabled=false}
@@ -11170,21 +11388,26 @@ async function finalizarRomaneioColeta(){
        return {...x,_rom:r||{}};
      });
  }
- async function carregarCancelados(){
+ let hpCancTs=0,hpRetTs=0;const HP_CACHE_MS=5*60*1000;   // V205
+ async function carregarCancelados(forcar){
+   if(!forcar&&hpCancTs&&Date.now()-hpCancTs<HP_CACHE_MS)return;
    try{
      const r=await fetch('https://njvcostescybgwbnipec.supabase.co/rest/v1/v_cancelamentos_painel?select=filial,nf_norm,status&limit=10000',{headers:{apikey:SBKEY,Authorization:'Bearer '+SBKEY},cache:'no-store'});
      if(!r.ok){canceladosSet=new Map();return;}
+     hpCancTs=Date.now();
      const a=await r.json(), peso={'Cancelado':3,'Aguardando Pagto BFT':2,'Aguardando CNT':1,'Aguardando Cancelamento':1};
      canceladosSet=new Map();
      (a||[]).forEach(x=>{const k=String(x.filial||'').trim()+'|'+String(x.nf_norm||'');const at=canceladosSet.get(k);if(!at||(peso[x.status]||0)>(peso[at]||0))canceladosSet.set(k,x.status);});
    }catch(e){console.warn('[CANCELADOS]',e);canceladosSet=new Map();}
  }
- async function carregarRetiradas(){
+ async function carregarRetiradas(forcar){
+   if(!forcar&&hpRetTs&&Date.now()-hpRetTs<HP_CACHE_MS)return;
    try{
      const r=await fetch('https://njvcostescybgwbnipec.supabase.co/rest/v1/retiradas?select=id,postagem_id,nf,pedido,filial,cliente_nome,retirado_por,cpf,colaborador,observacao,retirado_em&order=retirado_em.desc&limit=5000',{
        headers:{apikey:SBKEY,Authorization:'Bearer '+SBKEY},cache:'no-store'
      });
      if(!r.ok){retiradasMap=new Map();return;}
+     hpRetTs=Date.now();
      const a=await r.json();
      retiradasMap=new Map();
      (a||[]).forEach(x=>{
@@ -11403,8 +11626,7 @@ async function finalizarRomaneioColeta(){
        await window.ceRecarregarBaseOperacional();
      }
    }catch(e){console.warn('[HISTÓRICO] Falha ao recarregar postagens',e);}
-   await carregarRetiradas();
-   await carregarCancelados();
+   await Promise.all([carregarRetiradas(forcar),carregarCancelados(forcar)]);   // V205: em paralelo e com cache de 5 min
    const assinaturaConsulta=[
      hpPagina,
      $('ce-hp-filial')?.value||'',
@@ -12015,6 +12237,11 @@ main.main-content > #ce-historico-postagens.ce-nav-visible{display:block!importa
  document.querySelectorAll('[data-ce-filial]').forEach(b=>b.addEventListener('click',()=>{document.querySelectorAll('[data-ce-filial]').forEach(x=>x.classList.remove('selected'));b.classList.add('selected');ceLoginFilial=b.dataset.ceFilial;})); window.CE_CFG={transportadoras:[],cortes:[],usuarios:[],filiais:[]};
  // V189e: usuário sem '@' (ex.: BBDI) vira usuario@bbdi.com.br — o cadastro no Supabase Auth precisa usar esse e-mail.
  const CE_LOGIN_DOMINIO='bbdi.com.br';
+ // V201: contas travadas numa empresa. A conta entra direto na empresa, sem a escolha do login e sem poder trocar depois.
+ const CE_CONTAS_FILIAL={'bbb@bbdi.com.br':'1020','bbdi@bbdi.com.br':'0101,0102'};
+ const ceFilialDaConta=e=>CE_CONTAS_FILIAL[String(e||'').trim().toLowerCase()]||'';
+ window.ceFilialDaConta=ceFilialDaConta;
+ window.ceFilialTravadaAtual=()=>ceFilialDaConta(window.CE_AUTH?.session?.user?.email||window.CE_AUTH?.perfil?.email||'');
  const emailFor=u=>{u=String(u||'').trim().toLowerCase();if(!u)return '';return u.includes('@')?u:(/^[a-z0-9._-]+$/.test(u)?u+'@'+CE_LOGIN_DOMINIO:'');};
  function authHeaders(){return {apikey:KEY,Authorization:'Bearer '+(window.CE_AUTH?.session?.access_token||KEY),'Content-Type':'application/json'};}
  async function rest(path,opt={},tentativa=0){
@@ -12171,20 +12398,28 @@ try{preencherTransportadoras?.();renderListaTransportadorasModal?.();}catch(e){}
        body:JSON.stringify({email,password:p})
      });
      const j=await r.json();
-     if(!r.ok)throw new Error('E-mail ou senha inválidos.');
+     if(!r.ok){
+       // V201: mostra o motivo real quando o Supabase informa (antes tudo virava "e-mail ou senha inválidos")
+       const motivo=String((j&&(j.error_code||j.error||''))||'')+' '+String((j&&(j.msg||j.error_description||j.message))||'');
+       if(/not.?confirmed/i.test(motivo))throw new Error('Este e-mail ainda não foi confirmado no Supabase (Authentication → Users → Confirm user).');
+       if(/rate.?limit|too many/i.test(motivo))throw new Error('Muitas tentativas. Aguarde alguns minutos e tente de novo.');
+       throw new Error('E-mail ou senha inválidos.');
+     }
      window.CE_AUTH.session=j;
      localStorage.setItem(LS,JSON.stringify(j));
      await carregarPerfil();
      if(!window.CE_AUTH.perfil)throw new Error('Usuário sem cadastro de acesso no sistema.');
      if(!window.CE_AUTH.perfil.ativo)throw new Error('Acesso desativado.');
      const admin=window.CE_AUTH.perfil.perfil==='admin';
+     const contaFixa=ceFilialDaConta(email);          // V201: conta travada numa empresa
+     if(contaFixa) ceLoginFilial=contaFixa;
      if(!admin && !ceLoginFilial){
        window.CE_AUTH.session=null;
        window.CE_AUTH.perfil=null;
        localStorage.removeItem(LS);
        throw new Error('Selecione BB Baterias ou Equipatech.');
      }
-     if(admin){
+     if(admin && !contaFixa){
        localStorage.removeItem('expedicao_filial_inicial');
        localStorage.removeItem('expedicao_resumo_filial');
      }else{
@@ -12194,7 +12429,7 @@ try{preencherTransportadoras?.();renderListaTransportadorasModal?.();}catch(e){}
      aplicarSessao();
      window.CE_CONFIG_READY=carregarConfig();
      await window.CE_CONFIG_READY;
-     try{if(!admin&&typeof window.CE_APLICAR_CONTEXTO_LOGIN==='function')window.CE_APLICAR_CONTEXTO_LOGIN();}catch(_e){}
+     try{if((!admin||contaFixa)&&typeof window.CE_APLICAR_CONTEXTO_LOGIN==='function')window.CE_APLICAR_CONTEXTO_LOGIN();}catch(_e){}
      try{if(typeof window.CE_VIA_RECARREGAR==='function')window.CE_VIA_RECARREGAR();else if(typeof window.ceViaLeitorCarregar==='function')window.ceViaLeitorCarregar();}catch(_e){}
    }catch(e){
      $('ce-login-erro').textContent=e.message||'Falha no login.';
@@ -12301,7 +12536,7 @@ try{preencherTransportadoras?.();renderListaTransportadorasModal?.();}catch(e){}
    }
  }
 
- function aplicarSessao(){const p=window.CE_AUTH.perfil;if(!p)return;const fil=localStorage.getItem('expedicao_filial_inicial')||'';try{const ov=document.getElementById('startup-overlay');if(ov)ov.classList.add('startup-hidden');if(typeof aplicarFilialInicial==='function'&&fil)aplicarFilialInicial(fil);}catch(e){}$('ce-login-overlay').classList.add('ce-hidden');const actions=document.querySelector('.topbar-actions');if(actions&&!$('ce-user-chip')){const d=document.createElement('div');d.id='ce-user-chip';d.innerHTML=`<span>${p.usuario}${p.perfil==='admin'?' · ADMIN':''}</span><button class="ce-change-pass" id="ce-change-pass">Alterar senha</button><button class="ce-logout" id="ce-logout">Sair</button>`;actions.prepend(d);$('ce-change-pass').onclick=ceAbrirAlterarSenha;$('ce-logout').onclick=()=>{localStorage.removeItem(LS);location.reload();};}const gear=$('btn-abrir-configuracoes');if(gear)gear.style.display='';}
+ function aplicarSessao(){const p=window.CE_AUTH.perfil;if(!p)return;const _fx=window.ceFilialTravadaAtual();if(_fx){try{localStorage.setItem('expedicao_filial_inicial',_fx);localStorage.setItem('expedicao_resumo_filial',_fx);}catch(e){}}const fil=localStorage.getItem('expedicao_filial_inicial')||'';try{const ov=document.getElementById('startup-overlay');if(ov)ov.classList.add('startup-hidden');if(typeof aplicarFilialInicial==='function'&&fil)aplicarFilialInicial(fil);}catch(e){}$('ce-login-overlay').classList.add('ce-hidden');const actions=document.querySelector('.topbar-actions');if(actions&&!$('ce-user-chip')){const d=document.createElement('div');d.id='ce-user-chip';d.innerHTML=`<span>${p.usuario}${p.perfil==='admin'?' · ADMIN':''}</span><button class="ce-change-pass" id="ce-change-pass">Alterar senha</button><button class="ce-logout" id="ce-logout">Sair</button>`;actions.prepend(d);$('ce-change-pass').onclick=ceAbrirAlterarSenha;$('ce-logout').onclick=()=>{localStorage.removeItem(LS);location.reload();};}const gear=$('btn-abrir-configuracoes');if(gear)gear.style.display='';}
  async function init(){
    window.CE_AUTH.session=null;window.CE_AUTH.perfil=null;
    const ov=document.getElementById('ce-login-overlay');if(ov)ov.classList.remove('ce-hidden');
@@ -13130,7 +13365,7 @@ try{preencherTransportadoras?.();renderListaTransportadorasModal?.();}catch(e){}
   <table class="ce-ro-table"><thead><tr><th>NF</th><th>CHAVE / RASTREIO</th><th>DATA</th><th>HORA</th><th>BIPADOR</th><th>EMBALADOR</th><th>TRANSPORTE</th><th>VOLUME</th></tr></thead><tbody>${itens.length?itens.map(x=>`<tr><td><b>${esc(x.nf||'—')}</b></td><td>${esc(x.rastreio||x.chave||x.chave_nfe||'—')}</td><td>${esc(x.data||x.dataPostagem||'—')}</td><td>${esc(x.hora||x.horaPostagem||'—')}</td><td>${esc(x.bipador||'—')}</td><td>${esc(x.embalador||'—')}</td><td>${esc(x.transporte||rom.transportadora||'—')}</td><td>${esc(x.volume||1)}</td></tr>`).join(''):'<tr><td colspan="8">Nenhum item encontrado.</td></tr>'}</tbody></table>`;
   document.getElementById('ce-ro-conteudo').innerHTML=html;document.getElementById('ce-ro-titulo').textContent='Visualizar romaneio '+id;const m=document.getElementById('ce-ro-romaneio');m.classList.add('ativo');m.setAttribute('aria-hidden','false');
  }
- document.addEventListener('click',e=>{const b=e.target.closest('.ce-hp-rom-link');if(b){e.preventDefault();const id=b.dataset.rom;try{if(typeof window.CE_ABRIR_ROMANEIO_OFICIAL==='function'){window.CE_ABRIR_ROMANEIO_OFICIAL(id,'postagens');return;}}catch(err){console.warn('[ROMANEIO OFICIAL]',err);}abrir(id);}});
+ document.addEventListener('click',e=>{const b=e.target.closest('.ce-hp-rom-link');if(b){e.preventDefault();const id=b.dataset.rom;(async()=>{try{await window.ceGarantirRomaneioCarregado?.(id);}catch(_e){}try{if(typeof window.CE_ABRIR_ROMANEIO_OFICIAL==='function'){window.CE_ABRIR_ROMANEIO_OFICIAL(id,'postagens');return;}}catch(err){console.warn('[ROMANEIO OFICIAL]',err);}abrir(id);})();}});
  document.getElementById('ce-ro-x')?.addEventListener('click',fechar);document.getElementById('ce-ro-fechar')?.addEventListener('click',fechar);document.getElementById('ce-ro-romaneio')?.addEventListener('click',e=>{if(e.target.id==='ce-ro-romaneio')fechar();});
 })();
 </script>
@@ -15308,7 +15543,186 @@ body.ce-v184-dark .empty .big{filter:grayscale(.3) brightness(.9)}
 #ce-bipagem-operacional #ce-v184-atribuir{height:40px!important;min-height:40px!important;align-self:center!important;}
 #ce-bipagem-operacional #ce-v184-resumo-salvo{min-width:0!important;}
 </style>
-<div id="ce-build-badge" title="Versão do arquivo em uso" style="position:fixed;left:6px;bottom:4px;z-index:2147483600;font:10px/1 system-ui,sans-serif;color:#64748b;background:rgba(255,255,255,.75);padding:2px 6px;border-radius:4px;pointer-events:none">V189 · build m2 · 14/10 14:30</div>
+
+<style id="ce-v201-remover-linha">
+#ce-bipagem-operacional .ce-op-acao-th{width:44px}
+#ce-bipagem-operacional td.ce-op-acao{text-align:center;white-space:nowrap;width:44px;padding:4px}
+#ce-bipagem-operacional .ce-op-remover{border:1px solid #d92d20;background:#fff;color:#d92d20;border-radius:6px;min-width:30px;height:30px;font-size:15px;font-weight:800;line-height:1;cursor:pointer;padding:0 7px}
+#ce-bipagem-operacional .ce-op-remover:hover{background:#fef3f2}
+#ce-bipagem-operacional .ce-op-remover.confirmar{background:#d92d20;color:#fff;font-size:11px;letter-spacing:.2px;padding:0 9px}
+</style>
+<script id="ce-v201-remover-linha-js">
+/* V201 — excluir uma linha bipada por engano, ANTES de gravar.
+   Cada linha da tabela de bipagem ganha um ✕. O 1º clique pede confirmação no próprio botão ("Excluir?"),
+   o 2º remove. (Não usa confirm()/alert(): o Chrome pode bloquear essas caixas e o botão pareceria morto.)
+   A linha some da sequência; como a gravação lê a tabela, ela não será salva. Nada no banco é alterado. */
+(function(){
+  const $=id=>document.getElementById(id);
+  const tb=$('ce-op-tbody'); if(!tb) return;
+  function linhasReais(){return [...tb.querySelectorAll('tr')].filter(tr=>!tr.querySelector('.ce-op-empty'));}
+  function decorar(){
+    linhasReais().forEach(tr=>{
+      if(tr.querySelector('td.ce-op-acao')) return;
+      const td=document.createElement('td'); td.className='ce-op-acao';
+      td.innerHTML='<button type="button" class="ce-op-remover" title="Excluir esta linha da bipagem" aria-label="Excluir linha">✕</button>';
+      tr.appendChild(td);
+    });
+  }
+  function aposRemover(nf){
+    if(!linhasReais().length){
+      tb.innerHTML='<tr><td colspan="8" class="ce-op-empty" style="text-align:center;padding:58px;color:#788893">Bipe a primeira chave NF-e para iniciar.</td></tr>';
+    }
+    const n=linhasReais().length;
+    const c=$('ce-op-contador'); if(c) c.textContent=n;
+    const st=$('ce-op-status'); if(st) st.textContent='NF '+nf+' excluída da bipagem';
+    try{
+      const rid=String(window.ceRomaneioOperacao?.id||window.ceRomaneioOperacao?.romaneio_id||$('ce-op-romaneio')?.textContent||'');
+      localStorage.setItem('ce_resumo_bipagem_'+rid,JSON.stringify({total:linhasReais().filter(x=>x.dataset.naoSalvar!=='1').length,atualizado:new Date().toISOString()}));
+    }catch(e){}
+    setTimeout(()=>$('ce-op-chave')?.focus(),30);
+  }
+  tb.addEventListener('click',function(e){
+    const b=e.target.closest('.ce-op-remover'); if(!b) return;
+    e.preventDefault(); e.stopPropagation();
+    if(!b.classList.contains('confirmar')){
+      b.classList.add('confirmar'); b.textContent='Excluir?';
+      clearTimeout(b._t); b._t=setTimeout(()=>{b.classList.remove('confirmar'); b.textContent='✕';},3500);
+      return;
+    }
+    const tr=b.closest('tr'); const nf=(tr?.children[0]?.innerText||'').trim();
+    tr?.remove(); aposRemover(nf);
+  },true);
+  // linhas novas (de qualquer fluxo: normal, divergência, duplicidade) recebem o botão
+  new MutationObserver(decorar).observe(tb,{childList:true});
+  decorar();
+})();
+</script>
+
+<style id="ce-v201-conta-filial-css">
+#btn-trocar-filial.ce-travado{cursor:default;pointer-events:none}
+#btn-trocar-filial.ce-travado svg:last-of-type{display:none}
+.ce-login-fixa{margin:4px 0 14px;padding:10px 12px;border-radius:8px;background:#eaf4fb;border:1px solid #bcd9ee;color:#0b5f91;font-size:12px;font-weight:700}
+</style>
+<script id="ce-v201-conta-filial-js">
+/* V201 — contas travadas numa empresa (bbb@ = BB Baterias · bbdi@ = Equipatech).
+   Login: ao digitar o e-mail da conta, some a escolha de empresa e aparece o aviso.
+   Dentro do app: some o "trocar empresa" e os filtros só oferecem a empresa da conta.
+   OBS.: é uma trava de tela (a segurança dos dados no banco continua a mesma). */
+(function(){
+  const $=id=>document.getElementById(id);
+  const NOME={'1020':'BB Baterias · filial 1020','0101,0102':'Equipatech · filiais 0101 e 0102'};
+  function emailDigitado(){
+    const u=String($('ce-login-user')?.value||'').trim().toLowerCase();
+    if(!u) return '';
+    return u.includes('@')?u:(/^[a-z0-9._-]+$/.test(u)?u+'@bbdi.com.br':'');
+  }
+  function atualizarLogin(){
+    const ops=document.querySelector('#ce-login-overlay .ce-login-ops'); if(!ops) return;
+    const fx=window.ceFilialDaConta?window.ceFilialDaConta(emailDigitado()):'';
+    const lab=ops.previousElementSibling;
+    let aviso=$('ce-login-fixa');
+    if(fx){
+      ops.style.display='none'; if(lab&&lab.tagName==='LABEL') lab.style.display='none';
+      if(!aviso){aviso=document.createElement('div');aviso.id='ce-login-fixa';aviso.className='ce-login-fixa';ops.parentNode.insertBefore(aviso,ops);}
+      aviso.textContent='Acesso: '+(NOME[fx]||fx); aviso.style.display='';
+    }else{
+      ops.style.display=''; if(lab&&lab.tagName==='LABEL') lab.style.display='';
+      if(aviso) aviso.style.display='none';
+    }
+  }
+  ['input','change','keyup'].forEach(ev=>$('ce-login-user')?.addEventListener(ev,atualizarLogin));
+  ['blur','focusout','animationstart'].forEach(ev=>$('ce-login-user')?.addEventListener(ev,atualizarLogin));
+  $('ce-login-btn')?.addEventListener('mousedown',atualizarLogin,true);
+  // preenchimento automático do navegador não dispara 'input': confere de tempos em tempos enquanto o login está visível
+  setInterval(()=>{const ov=$('ce-login-overlay'); if(ov&&!ov.classList.contains('ce-hidden')) atualizarLogin();},400);
+  setTimeout(atualizarLogin,200);
+
+  function filtrar(sel,permitidos,manterVazio){
+    if(!sel) return;
+    [...sel.options].forEach(o=>{
+      if(o.value===''&&manterVazio) return;
+      if(!permitidos.includes(o.value)) o.remove();
+    });
+  }
+  function aplicarTrava(){
+    const fx=window.ceFilialTravadaAtual?window.ceFilialTravadaAtual():'';
+    const btn=$('btn-trocar-filial');
+    if(btn) btn.classList.toggle('ce-travado',!!fx);
+    if(!fx) return;
+    const perm=fx==='0101,0102'?['0101,0102','0101','0102']:['1020'];
+    filtrar($('via-exp-filial'),perm,false);
+    filtrar($('resumo-filial'),perm,false);
+    filtrar($('ce-rom-filial'),perm,true);
+    // V206: telas com filtro "Empresa": só "Minha empresa" (que já segue o login)
+    ['assinatura-filtro-empresa','gb-filtro-empresa'].forEach(id=>{
+      const sel=$(id); if(!sel) return;
+      [...sel.options].forEach(o=>{ if(o.value!=='ATUAL') o.remove(); });
+      if(sel.value!=='ATUAL'){ sel.value='ATUAL'; sel.dispatchEvent(new Event('change',{bubbles:true})); }
+    });
+    const via=$('via-exp-filial'); if(via&&!perm.includes(via.value)) via.value=fx;
+    const res=$('resumo-filial'); if(res&&!perm.includes(res.value)){res.value=fx;res.dispatchEvent(new Event('change',{bubbles:true}));}
+  }
+  window.ceAplicarTravaFilial=aplicarTrava;
+  // bloqueia o clique de "trocar empresa" para contas travadas
+  document.addEventListener('click',function(e){
+    const b=e.target.closest&&e.target.closest('#btn-trocar-filial');
+    if(b&&window.ceFilialTravadaAtual&&window.ceFilialTravadaAtual()){e.preventDefault();e.stopImmediatePropagation();}
+  },true);
+  // reaplica sempre que o contexto de empresa do login é (re)aplicado
+  const orig=window.CE_APLICAR_CONTEXTO_LOGIN;
+  if(typeof orig==='function'){
+    window.CE_APLICAR_CONTEXTO_LOGIN=function(){const r=orig.apply(this,arguments);try{aplicarTrava();}catch(e){}return r;};
+  }
+  window.addEventListener('load',()=>setTimeout(aplicarTrava,600));
+  setInterval(()=>{ if(window.ceFilialTravadaAtual&&window.ceFilialTravadaAtual()) aplicarTrava(); },3000);
+})();
+</script>
+<div id="ce-build-badge" title="Versão do arquivo em uso" style="position:fixed;left:6px;bottom:4px;z-index:2147483600;font:10px/1 system-ui,sans-serif;color:#64748b;background:rgba(255,255,255,.75);padding:2px 6px;border-radius:4px;pointer-events:none">V206 · 20/10</div>
+<script>
+/* V199 — AVISO VISUAL À PROVA DE NAVEGADOR: se o Chrome estiver bloqueando as caixas de diálogo
+   ("Impedir que esta página crie diálogos adicionais"), alert() volta na hora sem mostrar nada e o operador
+   não vê erro algum. Aqui medimos o tempo do alert: um alert de verdade só volta depois do clique do operador.
+   Se voltou rápido demais, mostramos o mesmo texto num aviso vermelho fixo na tela, com bipe. */
+(function(){
+  if(window.__ceAlertShim) return;
+  window.__ceAlertShim=true;
+  const nativo=window.alert.bind(window);
+  function bipe(){
+    try{
+      const AC=window.AudioContext||window.webkitAudioContext; if(!AC) return;
+      const ctx=new AC(), o=ctx.createOscillator(), g=ctx.createGain();
+      o.type='square'; o.frequency.value=440; g.gain.value=0.08;
+      o.connect(g); g.connect(ctx.destination); o.start();
+      setTimeout(()=>{try{o.stop();ctx.close()}catch(e){}},350);
+    }catch(e){}
+  }
+  window.ceAvisoVisual=function(msg){
+    let box=document.getElementById('ce-aviso-visual');
+    if(!box){
+      box=document.createElement('div');
+      box.id='ce-aviso-visual';
+      box.setAttribute('role','alert');
+      box.style.cssText='position:fixed;left:50%;top:14px;transform:translateX(-50%);z-index:2147483647;width:min(680px,94vw);background:#b91c1c;color:#fff;border:2px solid #fff;border-radius:10px;box-shadow:0 10px 40px rgba(0,0,0,.55);padding:14px 16px;font:600 15px/1.45 "Segoe UI",system-ui,sans-serif;display:flex;gap:12px;align-items:flex-start';
+      const txt=document.createElement('div'); txt.id='ce-aviso-visual-txt'; txt.style.cssText='flex:1;white-space:pre-wrap;word-break:break-word';
+      const ok=document.createElement('button'); ok.type='button'; ok.textContent='OK';
+      ok.style.cssText='border:0;border-radius:8px;background:#fff;color:#b91c1c;font:800 14px "Segoe UI",system-ui,sans-serif;padding:8px 18px;cursor:pointer;flex-shrink:0';
+      ok.addEventListener('click',()=>box.remove());
+      box.appendChild(txt); box.appendChild(ok);
+      document.body.appendChild(box);
+    }
+    box.querySelector('#ce-aviso-visual-txt').textContent=String(msg==null?'':msg);
+    bipe();
+  };
+  window.alert=function(msg){
+    const t0=performance.now();
+    try{ nativo(msg); }catch(e){}
+    // alert real espera o clique (>= ~300 ms). Voltou na hora = navegador bloqueou o diálogo.
+    if(performance.now()-t0<250){
+      try{ window.ceAvisoVisual(msg); }catch(e){}
+    }
+  };
+})();
+</script>
 </body>
 </html>
 
