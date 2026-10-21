@@ -1,5 +1,8 @@
 <!DOCTYPE html>
 <!-- V178: Histórico consulta postagens diretamente no Supabase por NF+filial para definir coletado -->
+<!-- V209: Via Leitor atualiza no mesmo minuto (par) em todos os PCs. -->
+<!-- V208: Via Leitor — atualização automática só baixa a lista quando mudou (egress). -->
+<!-- V207: código de romaneio conferido no banco (corrige 409 romaneios_codigo_key por causa da janela de 30 dias) e retry automático; romaneio que falha ao gravar não fica fantasma na tela. -->
 <!-- V206: contas travadas por empresa (bbb = BB Baterias · bbdi = Equipatech) também ficam sem a opção de ver/assinar romaneios da outra empresa (aba Assinar/Confirmar retirada e Geral bipado) -->
 <!-- V205: Histórico geral — as listas de retiradas e de cancelamentos passam a ser guardadas por 5 min e buscadas em paralelo (antes eram baixadas inteiras, uma após a outra, a CADA abertura/página/filtro); o botão Atualizar continua forçando dados novos -->
 <!-- V204: janela da carga reduzida de 90 para 30 dias (os 2 dias de folga cobrem o filtro "Últimos 30 dias" do Resumo) -->
@@ -3581,25 +3584,64 @@
   // Enquanto a função não existir no banco (404), cai no contador local de sempre (max+1).
   // Evita dois usuários gerarem o mesmo código ao mesmo tempo.
   let CE_RPC_COD_DISPONIVEL=true;
+  // V207: a memória só tem ~30 dias de romaneios, então um código vindo da sequência/contador pode já existir no banco
+  // (erro 409 romaneios_codigo_key). Agora cada candidato é CONFERIDO no banco antes de ser usado.
+  async function ceCodigoRomaneioExisteNoBanco(cod){
+    const r=await ceOpReq('GET','romaneios?select=id&codigo=eq.'+encodeURIComponent(cod)+'&limit=1');
+    return Array.isArray(r)&&r.length>0;
+  }
+  async function ceMaiorCodigoRomaneioNoBanco(){
+    try{
+      const r=await ceOpReq('GET','romaneios?select=codigo&codigo=like.RM-*&order=codigo.desc&limit=1');
+      return parseInt(String(r?.[0]?.codigo||'').replace(/\D/g,''),10)||0;
+    }catch(e){console.warn('[CÓDIGO ROMANEIO] não consegui ler o maior código do banco',e);return 0;}
+  }
   async function ceNovoCodigoRomaneio(){
-    if(CE_RPC_COD_DISPONIVEL){
-      for(let t=0;t<3;t++){
+    let sincronizou=false;
+    for(let t=0;t<12;t++){
+      let cod='';
+      if(CE_RPC_COD_DISPONIVEL&&t<4){
         try{
           const r=await ceOpReq('POST','rpc/ce_proximo_codigo_romaneio',{});
-          const cod=String(Array.isArray(r)?(r[0]?.ce_proximo_codigo_romaneio??r[0]??''):(r??'')).trim();
-          if(/^RM-\d+$/.test(cod)&&!romaneios.some(x=>String(x.id)===cod)){
-            counters.romaneio=Math.max(counters.romaneio||0,parseInt(cod.replace(/\D/g,''),10)||0);
-            return cod;
-          }
-          // código já presente na memória: pede o próximo
+          const c=String(Array.isArray(r)?(r[0]?.ce_proximo_codigo_romaneio??r[0]??''):(r??'')).trim();
+          if(/^RM-\d+$/.test(c))cod=c;
         }catch(e){
-          if(e&&(e.status===404||e.status===400)){CE_RPC_COD_DISPONIVEL=false;break;}  // função ainda não criada
-          console.warn('[CÓDIGO ROMANEIO] falha na sequência, usando contador local',e);break;
+          if(e&&(e.status===404||e.status===400)){CE_RPC_COD_DISPONIVEL=false;}  // função ainda não criada
+          else console.warn('[CÓDIGO ROMANEIO] falha na sequência, usando contador local',e);
         }
       }
+      if(!cod){
+        if(!sincronizou){sincronizou=true;counters.romaneio=Math.max(counters.romaneio||0,await ceMaiorCodigoRomaneioNoBanco());}
+        counters.romaneio++;
+        cod='RM-'+pad(counters.romaneio);
+      }
+      const n=parseInt(cod.replace(/\D/g,''),10)||0;
+      let usado=romaneios.some(x=>String(x.id)===cod);
+      if(!usado){
+        try{usado=await ceCodigoRomaneioExisteNoBanco(cod);}
+        catch(e){console.warn('[CÓDIGO ROMANEIO] não consegui conferir no banco',e);}
+      }
+      if(!usado){counters.romaneio=Math.max(counters.romaneio||0,n);return cod;}
+      counters.romaneio=Math.max(counters.romaneio||0,n);  // já existe: tenta o próximo
+      if(!sincronizou){sincronizou=true;counters.romaneio=Math.max(counters.romaneio,await ceMaiorCodigoRomaneioNoBanco());}
     }
-    counters.romaneio++;
-    return 'RM-'+pad(counters.romaneio);
+    throw new Error('Não consegui gerar um código de romaneio livre. Atualize a página e tente de novo.');
+  }
+  // V207: grava um romaneio recém-criado; se outro usuário pegou o mesmo código no mesmo instante (409), troca o código e tenta de novo.
+  // Se não conseguir gravar, tira o romaneio da memória (antes ele ficava "fantasma" na tela, sem existir no banco).
+  async function ceSalvarRomaneioNovo(rom){
+    try{
+      for(let t=0;t<4;t++){
+        try{await Promise.all([saveRomaneios(),saveCounters()]);return rom;}
+        catch(e){
+          if(!/romaneios_codigo_key/.test(String(e?.message||e))||t===3)throw e;
+          rom.id=await ceNovoCodigoRomaneio();
+        }
+      }
+    }catch(e){
+      const i=romaneios.indexOf(rom);if(i>=0)romaneios.splice(i,1);
+      throw e;
+    }
   }
   const CE_IDX={arr:null,len:-1,uuid:new Map(),cod:new Map()};
   function ceIdxRom(){
@@ -4232,7 +4274,7 @@
       uuid:ceOpUUID()
     };
     romaneios.push(rom);
-    await Promise.all([saveRomaneios(),saveCounters()]);
+    await ceSalvarRomaneioNovo(rom);
     renderListaRomaneios();
     return rom;
   };
@@ -8658,7 +8700,7 @@ $$('[data-ciencia-transporte]',host).forEach(btn=>{
     };
 
     romaneios.push(rom);
-    await Promise.all([saveRomaneios(),saveCounters()]);
+    await ceSalvarRomaneioNovo(rom);
     selecionarRomaneioBipagem(rom.id);
     showToast('Romaneio '+rom.id+' criado para '+transporte.trim());
   }
@@ -12134,26 +12176,27 @@ main.main-content > .view.active{display:block;}
   // V189 (Egress): antes disparava a cada 60 s mesmo com a aba escondida ou em outra tela.
   // Agora: a cada 120 s, só se a aba do navegador está visível, logada e a tela Via Leitor está aberta.
   const INTERVALO_MS=120000;
-  let ultimoRefresh=Date.now();
+  // V209: a atualização acontece no MESMO minuto em todos os PCs (relógio de parede: minutos pares :00, :02, :04...),
+  // em vez de a cada 2 min contados a partir de quando cada PC abriu a tela.
+  let ultimoSlot=Math.floor(Date.now()/INTERVALO_MS);
   function viaLeitorVisivel(){
     const h=document.getElementById('tbl-via-expedicao');
     return !!h && h.offsetParent!==null;   // oculto por qualquer ancestral display:none => null
   }
   function tentar(){
-    if(document.hidden)return;
+    const slot=Math.floor(Date.now()/INTERVALO_MS);
+    if(slot===ultimoSlot)return;                       // ainda no mesmo bloco de 2 min
+    if(document.hidden)return;                          // aba escondida: não atualiza (e volta a atualizar assim que ficar visível)
     if(!window.CE_AUTH?.session?.access_token)return;
-    if(Date.now()-ultimoRefresh<INTERVALO_MS-1000)return;
     if(!viaLeitorVisivel())return;
-    ultimoRefresh=Date.now();
+    ultimoSlot=slot;
     try{
       if(typeof window.CE_VIA_RECARREGAR==='function')window.CE_VIA_RECARREGAR({silencioso:true});
     }catch(e){}
   }
-  setInterval(tentar,30000);
-  // Ao voltar para a aba depois de muito tempo, atualiza uma vez (sem esperar o próximo ciclo).
-  document.addEventListener('visibilitychange',function(){
-    if(!document.hidden && Date.now()-ultimoRefresh>INTERVALO_MS*2)tentar();
-  });
+  setInterval(tentar,5000);   // só confere o relógio local (sem rede) a cada 5 s
+  // Ao voltar para a aba, atualiza na hora se já passou algum bloco.
+  document.addEventListener('visibilitychange',function(){ if(!document.hidden)tentar(); });
 })();
 </script>
 
@@ -12870,6 +12913,7 @@ try{preencherTransportadoras?.();renderListaTransportadorasModal?.();}catch(e){}
  const br=s=>{const m=String(s||'').match(/^(\d{4})-(\d{2})-(\d{2})/);return m?`${m[3]}/${m[2]}/${m[1]}`:(s||'—')};
  const normTr=v=>{let n=String(v||'').trim().toUpperCase();if(['PAC','SEDEX','CORREIOS'].includes(n))return 'CORREIOS';if(n==='LOGGI')return 'LOGGI - POA RS';if(n.startsWith('TROCA'))return 'TROCA';return n};
  let base=[],pagina=0,temProxima=false;
+ const viaUlt={assin:'',ts:0,imp:''};   // V208
  const TAM=2000;
  async function get(path){
    const r=await fetch(SB+'/rest/v1/'+path,{method:'GET',headers:{apikey:KEY,Authorization:'Bearer '+KEY,Accept:'application/json','Accept-Profile':'public'},cache:'no-store'});
@@ -12895,7 +12939,26 @@ try{preencherTransportadoras?.();renderListaTransportadorasModal?.();}catch(e){}
      // V189: início da operação — não exibe pedidos faturados antes desta data (nada é apagado; é só filtro de leitura).
      const corte=window.CE_VIA_DATA_MINIMA?`&data_saida_entrada=gte.${encodeURIComponent(window.CE_VIA_DATA_MINIMA+'T00:00:00-03:00')}`:'';
      const path=`via_leitor?select=filial,nf,pedido,cliente_codigo,cliente_nome,cpf_cnpj,transportadora,data_saida_entrada,data_autorizacao,hora_autorizacao,chave_nfe,data_limite,volume,total_unidades,valor_nf,peso,cidade,uf,data_emissao&filial=in.(${filiais})${corte}&order=data_saida_entrada.asc,nf.asc&limit=${TAM+1}&offset=${pagina*TAM}`;
+     // V208 (Egress): a atualização automática (a cada 2 min, em cada PC com o Via Leitor aberto) baixava ~2000 linhas toda vez.
+     // Agora ela faz antes uma consulta mínima (total + NF mais recente, ~200 bytes) e só baixa a lista se algo mudou
+     // ou se já passaram 10 min desde a última carga completa. Botão "Atualizar" / troca de filtro continuam carregando tudo.
+     const assin=`${filiais}|${corte}|${pagina}`;
+     if(silencioso&&base.length&&viaUlt.assin===assin&&Date.now()-viaUlt.ts<10*60*1000){
+       try{
+         const rr=await fetch(SB+'/rest/v1/via_leitor?select=chave_nfe&filial=in.('+filiais+')'+corte+'&order=data_saida_entrada.desc,nf.desc&limit=1',
+           {headers:{apikey:KEY,Authorization:'Bearer '+KEY,Accept:'application/json','Accept-Profile':'public',Prefer:'count=exact'},cache:'no-store'});
+         if(rr.ok){
+           const cr=rr.headers.get('content-range')||'';
+           const topo=(await rr.json())?.[0]?.chave_nfe||'';
+           const imp=cr+'|'+topo;
+           if(imp===viaUlt.imp)return;           // nada mudou: não baixa a lista
+           viaUlt.imp=imp;
+         }
+       }catch(e){/* se a checagem falhar, segue para a carga normal */}
+     }
      let dados=await get(path);
+     viaUlt.assin=assin;viaUlt.ts=Date.now();
+     if(!silencioso||!viaUlt.imp)viaUlt.imp='';
      temProxima=dados.length>TAM;
      if(temProxima)dados=dados.slice(0,TAM);
      base=dados
@@ -15677,7 +15740,7 @@ body.ce-v184-dark .empty .big{filter:grayscale(.3) brightness(.9)}
   setInterval(()=>{ if(window.ceFilialTravadaAtual&&window.ceFilialTravadaAtual()) aplicarTrava(); },3000);
 })();
 </script>
-<div id="ce-build-badge" title="Versão do arquivo em uso" style="position:fixed;left:6px;bottom:4px;z-index:2147483600;font:10px/1 system-ui,sans-serif;color:#64748b;background:rgba(255,255,255,.75);padding:2px 6px;border-radius:4px;pointer-events:none">V206 · 20/10</div>
+<div id="ce-build-badge" title="Versão do arquivo em uso" style="position:fixed;left:6px;bottom:4px;z-index:2147483600;font:10px/1 system-ui,sans-serif;color:#64748b;background:rgba(255,255,255,.75);padding:2px 6px;border-radius:4px;pointer-events:none">V209 · 21/10</div>
 <script>
 /* V199 — AVISO VISUAL À PROVA DE NAVEGADOR: se o Chrome estiver bloqueando as caixas de diálogo
    ("Impedir que esta página crie diálogos adicionais"), alert() volta na hora sem mostrar nada e o operador
