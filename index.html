@@ -1,5 +1,12 @@
 <!DOCTYPE html>
 <!-- V178: Histórico consulta postagens diretamente no Supabase por NF+filial para definir coletado -->
+<!-- V223: "Gerado por" só aparece depois que o romaneio é finalizado; romaneio aberto mostra "—". -->
+<!-- V222: "Gerado por" usa SOMENTE o responsável escolhido ao finalizar (removido o uso do bipador das NFs). Romaneios antigos sem o nome gravado mostram "—". -->
+<!-- V221: "Gerado por" = responsável escolhido ao finalizar/assinar o romaneio; agora GRAVADO no banco (romaneios.gerado_por — rode o bloco 30). Sem a coluna, a Central segue funcionando (fallback). -->
+<!-- V220: "Gerado por" do romaneio mostra o nome de quem bipou/gerou (usa os bipadores das NFs quando o nome do finalizador não estiver guardado). -->
+<!-- V219: agendados do Mercado Livre DESLIGADOS na Via Leitor (data limite volta à regra normal; nenhuma leitura de v_pedidos_agendados_ml). Código mantido; religa com window.CE_AGENDADOS_ML=true. -->
+<!-- V218: IMPRESSÃO DO ROMANEIO no modelo do site principal (A4, 1 linha por NF, 28 NFs/página, cabeçalho empresa/transportadora/data, assinatura em todas as páginas). Se o pop-up for bloqueado, usa a impressão antiga. -->
+<!-- V217: Via Leitor — pedido AGENDADO do Mercado Livre (view v_pedidos_agendados_ml, coletor a cada 20 min; chave filial+pedido+NF) usa a data agendada como DATA LIMITE: some do Via Leitor até o dia agendado. Sem agendamento = regra normal. -->
 <!-- V216: romaneio ZERADO (0 NFs) e ainda não assinado pode ser excluído por qualquer usuário; com NFs ou já assinado continua só ADMIN. -->
 <!-- V215: MERCADO LIVRE — ao finalizar o romaneio pergunta "Coleta" (fluxo normal, com assinatura) ou "Envio na agência" (escolhe quem leva: Andrey/Nathiele/Cassio e finaliza sozinho, sem assinatura). -->
 <!-- V214: a lista de motoristas (Assinar Retirada e Finalizar romaneio) mostra só quem tem MAIS DE 5 registros em romaneios assinados (view v_motoristas_uso, bloco 28). Quem tem menos entra por "+ Informar outro". -->
@@ -2360,6 +2367,7 @@
 .ce-senha-actions button{border:1px solid #cbd5e1;border-radius:6px;padding:9px 13px;background:#fff;cursor:pointer;font-weight:700}
 #ce-senha-salvar{background:#0b78c8;color:#fff;border-color:#0b78c8}
 </style>
+<style>.ce-agend{display:inline-block;margin-left:4px;padding:1px 6px;border-radius:10px;background:#e8f1fe;color:#0b5cad;font-size:10px;font-weight:700;white-space:nowrap}</style>
 </head>
 <body><div class="app-shell">
 
@@ -3563,6 +3571,13 @@
       if(tentativa===0 && ceJwtExpirado(r.status,j,t) && await ceRenovarSessao()){
         return ceOpReq(method,path,body,prefer,1);
       }
+      // V221: se a coluna romaneios.gerado_por ainda não existe no banco (bloco 30 não rodado), segue sem ela.
+      if(tentativa<2 && r.status>=400 && r.status<500 && /gerado_por/.test(t||'')){
+        window.CE_SEM_GERADO_POR=true;
+        console.warn('[GERADO POR] coluna romaneios.gerado_por não existe — rode o bloco 30. Seguindo sem gravar o responsável.');
+        const limpa=o=>{ if(Array.isArray(o)) o.forEach(limpa); else if(o&&typeof o==='object') delete o.gerado_por; return o; };
+        return ceOpReq(method,String(path).replace(/,gerado_por/g,''),body===undefined?undefined:limpa(body),prefer,2);
+      }
       const err=new Error('Supabase HTTP '+r.status+' — '+(j?.message||t||r.statusText));
       err.status=r.status;err.supabase=j||t;console.error('[SUPABASE OPERACIONAL]',method,path,err.supabase);throw err;
     }
@@ -3582,7 +3597,9 @@
       ...(rom.motorista_nome?{motorista_nome:rom.motorista_nome}:{}),
       ...(rom.motorista_cpf?{motorista_cpf:String(rom.motorista_cpf).replace(/\D/g,'')}:{}),
       ...(rom.assinatura&&rom._sigDirty?{assinatura:rom.assinatura}:{}),
-      ...(rom.assinado_em?{assinado_em:rom.assinado_em}:{})
+      ...(rom.assinado_em?{assinado_em:rom.assinado_em}:{}),
+      // V221: responsável escolhido ao finalizar/assinar (coluna romaneios.gerado_por — bloco 30)
+      ...((!window.CE_SEM_GERADO_POR&&(rom.entregador_nome||rom.gerado_por_bipador))?{gerado_por:String(rom.entregador_nome||rom.gerado_por_bipador)}:{})
     };
   }
   // V189 (P0-1): vínculo NF -> romaneio SOMENTE por correspondência exata (uuid ou código único).
@@ -3747,7 +3764,7 @@
     return {dia,ts:dia+'T00:00:00-03:00'};
   }
   const CE_MIN_INTERVALO_MS=20*1000;
-  const CE_ROM_COLS='id,codigo,empresa,filial,transportadora,data,status,criado_em,atualizado_em,assinado_em,motorista_nome,motorista_cpf';
+  const CE_ROM_COLS='id,codigo,empresa,filial,transportadora,data,status,criado_em,atualizado_em,assinado_em,motorista_nome,motorista_cpf,gerado_por';
   const CE_POST_COLS='id,romaneio_id,empresa,filial,nf,chave_nfe,rastreio,pedido,cliente_nome,transporte_original,transporte_romaneio,volume,bipador,embalador,status,divergencia,bipada_em,criado_em,atualizado_em,coleta_em';
   function ceStable(row){
     const o={...row};delete o.atualizado_em;
@@ -3780,7 +3797,8 @@
       data_iso:x.data||'',itens:[],status:x.status||'aberto',criado_em:x.criado_em||'',
       // V189: assinatura NÃO vem na carga geral; é buscada sob demanda (ceGarantirAssinatura).
       assinatura:null,assinado_em:x.assinado_em||null,motorista_nome:x.motorista_nome||'',
-      motorista_cpf:x.motorista_cpf||''
+      motorista_cpf:x.motorista_cpf||'',
+      ...(x.gerado_por?{gerado_por_bipador:x.gerado_por,entregador_nome:x.gerado_por}:{})
     };
   }
   function ceMapPost(x,rom){
@@ -7337,7 +7355,7 @@ $$('[data-ciencia-transporte]',host).forEach(btn=>{
             ${rom.status==='assinado' ? ((String(window.CE_AUTH?.perfil?.perfil||'').toLowerCase()==='admin'?`<button class="btn btn-ghost" style="background:rgba(178,58,46,.28);color:#fff;border-color:rgba(255,255,255,.3);margin-right:10px" id="btn-excluir-romaneio-detalhe">Excluir romaneio</button>`:'')+'<div class="stamp">CONFIRMADO</div>') : ''}
           </div>
           <div class="manifest-meta">
-            <div><b>Gerado por</b>${escapeHtml(rom.entregador_nome||rom.gerado_por_bipador||rom.bipador_responsavel||'—')}</div>
+            <div><b>Gerado por</b>${escapeHtml(geradoPorRomaneio(rom))}</div>
             <div><b>Hora</b>${escapeHtml(horaCriacaoRomaneio(rom))}</div>
             <div><b>Notas fiscais</b>${itens.length}</div>
             <div><b>Volumes</b>${totalVolumes}</div>
@@ -7356,6 +7374,91 @@ $$('[data-ciencia-transporte]',host).forEach(btn=>{
 
     container.innerHTML=paginas.join('');
     document.body.classList.add('print-paginado');
+  }
+
+  // V218: IMPRESSÃO DO ROMANEIO NO MODELO DO SITE PRINCIPAL (A4, uma linha por NF, 28 NFs por página,
+  // cabeçalho com empresa/transportadora/data e bloco de assinatura em TODAS as páginas).
+  function ceImprimirRomaneioModelo(rom, w){
+    const itens = itensDoRomaneio(rom);
+    const porNF = new Map();
+    itens.forEach(i=>{
+      const k = String(i.nf||'').trim() || ('?'+(i.id||''));
+      if(!porNF.has(k)) porNF.set(k,{nf:String(i.nf||'—'),chave:i.chave||i.chave_nfe||'',vol:0});
+      const g = porNF.get(k);
+      if(!g.chave) g.chave = i.chave||i.chave_nfe||'';
+      g.vol += parseInt(i.volumes,10)||1;
+    });
+    const lista = [...porNF.values()];
+    const totalVolumes = lista.reduce((t,r)=>t+r.vol,0);
+    const porPagina = 28;
+    const totalPag = Math.max(1, Math.ceil(lista.length/porPagina));
+    const nomeTransp = rom.transportadora||rom.motorista||'';
+    const dt = dadosTransportadoraRomaneio(nomeTransp);
+    const filiais = [...new Set(itens.map(i=>String(i.filial||'').trim()).filter(Boolean))];
+    if(!filiais.length && /^(0101|0102|1020)$/.test(String(rom.filial||'').trim())) filiais.push(String(rom.filial).trim());
+    const filiaisTxt = filiais.join(', ');
+    const empresa = String(rom.empresa||'').trim() || (filiais.includes('1020')?'BB Baterias':'Equipatech');
+    const d0 = rom.criado_em ? new Date(rom.criado_em) : null;
+    const dataRom = d0 && !Number.isNaN(d0.getTime()) ? d0.toLocaleDateString('pt-BR') : '—';
+    const gerado = new Date().toLocaleString('pt-BR',{timeZone:'America/Sao_Paulo'});
+    const assinado = String(rom.status||'').toLowerCase()==='assinado';
+    const semAss = romSemAssinatura(rom);
+    const quando = rom.assinado_em ? fmtDataHoraRomaneio(rom.assinado_em) : '';
+    const responsavel = assinado ? (rom.motorista_nome||rom.assinado_por||'—') : '';
+    const documento = assinado ? (rom.motorista_cpf||'—') : '';
+    const caixa = assinado
+      ? (semAss ? '<div class="ass-sem">'+textoSemAssinatura(rom)+'</div>'
+                : (rom.assinatura ? '<img src="'+escapeHtml(rom.assinatura)+'" alt="assinatura">' : ''))
+      : '';
+    const bloco = '<div class="ass">'
+      +'<div class="ass-dados">'
+      +'<div><b>Responsável pela coleta:</b> '+escapeHtml(responsavel)+'</div>'
+      +'<div><b>Documento:</b> '+escapeHtml(documento)+'</div>'
+      +'<div><b>Data/Hora da assinatura:</b> '+escapeHtml(assinado?quando:'')+'</div>'
+      +'</div>'
+      +'<div class="ass-caixa">'+caixa+'</div>'
+      +'<div class="ass-leg">'+(semAss?'Coleta finalizada sem assinatura':'Assinatura digital do responsável pela coleta')+'</div>'
+      +'</div>';
+    const paginas = [];
+    for(let p=0;p<totalPag;p++){
+      const fatia = lista.slice(p*porPagina,(p+1)*porPagina);
+      const linhas = fatia.map(r=>'<tr><td>'+escapeHtml(r.nf)+'</td><td>'+escapeHtml(r.chave||'—')+'</td><td class="c">'+r.vol+'</td></tr>').join('');
+      paginas.push('<section class="pg">'
+        +'<div class="cab">'
+        +'<div class="cab-e">'+escapeHtml(empresa)+(filiaisTxt?'<br><span class="fil">Filial(is): '+escapeHtml(filiaisTxt)+'</span>':'')+'</div>'
+        +'<div class="cab-c"><b>Romaneio Nº '+escapeHtml(rom.id)+'</b><br>'+escapeHtml(dt.nome)+(dt.cnpj?'<br>CNPJ: '+escapeHtml(dt.cnpj):'')+'</div>'
+        +'<div class="cab-d">Data: '+escapeHtml(dataRom)+'<br>NFs: '+lista.length+'<br>Volumes: '+totalVolumes+'<br>Página: '+(p+1)+'/'+totalPag+'</div>'
+        +'</div>'
+        +'<table><thead><tr><th>Nota Fiscal</th><th>Chave de Acesso</th><th class="c">Volumes</th></tr></thead><tbody>'
+        +(linhas||'<tr><td colspan="3">Sem itens</td></tr>')+'</tbody></table>'
+        +'<div class="rodape">'+bloco+'<div class="gerado">Romaneio '+escapeHtml(rom.id)+' | Gerado em: '+escapeHtml(gerado)+'</div></div>'
+        +'</section>');
+    }
+    const css = '@page{size:A4;margin:10mm}'
+      +'*{box-sizing:border-box}'
+      +'body{margin:0;font-family:Arial,Helvetica,sans-serif;color:#111;font-size:9px}'
+      +'.pg{position:relative;height:276mm;page-break-after:always;padding-bottom:62mm}'
+      +'.pg:last-child{page-break-after:auto}'
+      +'.cab{display:flex;justify-content:space-between;align-items:flex-start;border-bottom:1px solid #999;padding-bottom:6px;margin-bottom:8px}'
+      +'.cab-e{font-weight:700;font-size:12px;width:30%}'
+      +'.fil{font-weight:400;font-size:9px}'
+      +'.cab-c{text-align:center;font-size:10px;width:40%;line-height:1.4}'
+      +'.cab-d{text-align:right;font-size:9px;width:30%;line-height:1.35}'
+      +'table{width:100%;border-collapse:collapse}'
+      +'th{border-bottom:1px solid #444;padding:4px 6px;font-size:9px;text-align:center}'
+      +'td{padding:3px 6px;font-size:8.5px;text-align:center}'
+      +'td.c,th.c{text-align:center}'
+      +'.rodape{position:absolute;left:0;right:0;bottom:0}'
+      +'.ass{border-top:1px solid #999;padding-top:6px}'
+      +'.ass-dados{font-size:8.5px;line-height:1.5;margin-bottom:6px}'
+      +'.ass-caixa{height:22mm;border:1px solid #444;display:flex;align-items:center;justify-content:center}'
+      +'.ass-caixa img{max-height:20mm;max-width:100%}'
+      +'.ass-sem{font-size:10px;text-align:center}'
+      +'.ass-leg{text-align:center;font-size:7.5px;color:#333;margin-top:2px}'
+      +'.gerado{text-align:center;font-size:8px;color:#333;border-top:1px solid #999;margin-top:6px;padding-top:4px}';
+    w.document.open();
+    w.document.write('<!doctype html><html><head><meta charset="utf-8"><title>Romaneio '+escapeHtml(rom.id)+'</title><style>'+css+'</style></head><body>'+paginas.join('')+'<script>window.onload=function(){window.print()}<\/script></body></html>');
+    w.document.close();
   }
 
   function limparImpressaoPaginada(){
@@ -7403,6 +7506,14 @@ $$('[data-ciencia-transporte]',host).forEach(btn=>{
     if(!v) return '—';
     const d=new Date(v);
     return Number.isNaN(d.getTime()) ? String(v) : d.toLocaleString('pt-BR');
+  }
+
+  // V222: "Gerado por" = o responsável ESCOLHIDO na tela de finalizar/assinar o romaneio (gravado em romaneios.gerado_por).
+  // NÃO usa o bipador das NFs. Romaneio sem esse nome gravado (anteriores à V221) mostra "—".
+  function geradoPorRomaneio(rom){
+    // V223: romaneio ainda ABERTO (não finalizado) não tem responsável: mostra "—" (só retira manual guarda o bipador na criação).
+    if(String(rom?.status||'aberto').toLowerCase()==='aberto' && !(rom?.tipo_retira||rom?.tipo==='retira')) return '—';
+    return String(rom?.entregador_nome||rom?.gerado_por_bipador||rom?.bipador_responsavel||rom?.bipador_retira||'').trim() || '—';
   }
 
   function horaCriacaoRomaneio(rom){
@@ -7558,7 +7669,7 @@ $$('[data-ciencia-transporte]',host).forEach(btn=>{
           ${rom.status==='assinado' ? '<div class="stamp">CONFIRMADO</div>' : ''}
         </div>
         <div class="manifest-meta">
-          <div><b>Gerado por</b>${escapeHtml(rom.entregador_nome||rom.gerado_por_bipador||rom.bipador_responsavel||'—')}</div>
+          <div><b>Gerado por</b>${escapeHtml(geradoPorRomaneio(rom))}</div>
           <div><b>Hora</b>${escapeHtml(horaCriacaoRomaneio(rom))}</div>
           <div><b>Notas fiscais</b>${itens.length}</div>
           <div><b>Volumes</b>${totalVolumes}</div>
@@ -7572,8 +7683,14 @@ $$('[data-ciencia-transporte]',host).forEach(btn=>{
 
     // ---- ligações (sempre escopadas ao host) ----
     host.querySelector('[data-rom-imprimir]')?.addEventListener('click', async ()=>{
+      // V218: modelo do site principal. A janela é aberta já no clique (senão o navegador bloqueia o pop-up depois dos awaits).
+      let janela=null; try{ janela=window.open('','_blank'); }catch(e){}
       if(String(rom.status||'').toLowerCase()==='assinado' && !rom.assinatura){ try{ await window.ceGarantirAssinatura(rom); }catch(e){} }
       try{ const s=await ceSyncItensRomaneio(rom); if(s.ok&&s.mudou){ ceRecalcContadores(); atualizarRomaneioAberto(); } }catch(e){}
+      if(janela){
+        try{ ceImprimirRomaneioModelo(rom,janela); return; }catch(e){ console.warn('[IMPRIMIR] modelo novo falhou, usando o antigo',e); try{janela.close();}catch(_){} }
+      }
+      // plano B (pop-up bloqueado ou erro): impressão antiga na própria página
       prepararImpressaoPaginada(rom);
       setTimeout(()=>window.print(),50);
     });
@@ -13242,6 +13359,27 @@ try{preencherTransportadoras?.();renderListaTransportadorasModal?.();}catch(e){}
    return r.json();
  }
  // V189: single-flight (uma consulta por vez) e modo silencioso (atualização automática não apaga a tabela).
+ // V217: agendamentos do Mercado Livre (view pequena; recarrega no máximo a cada 5 min). Falhou? segue sem agendamento.
+ let agendMap=new Map(),agendTs=0;
+ const nz=v=>String(v??'').replace(/\D/g,'').replace(/^0+/,'');
+ // V219: agendados do Mercado Livre DESLIGADOS (para religar: window.CE_AGENDADOS_ML=true antes de carregar a Via Leitor).
+ async function carregarAgendados(){
+   if(window.CE_AGENDADOS_ML!==true){agendMap=new Map();return;}
+   if(Date.now()-agendTs<5*60*1000)return;
+   try{
+     const d=await get('v_pedidos_agendados_ml?select=filial,pedido,nota,data_envio&filial=not.is.null&pedido=not.is.null&limit=5000');
+     const m=new Map();
+     (Array.isArray(d)?d:[]).forEach(a=>{const k=String(a.filial)+'|'+nz(a.pedido);if(!m.has(k))m.set(k,[]);m.get(k).push({nota:nz(a.nota),data:String(a.data_envio||'').slice(0,10)});});
+     agendMap=m;agendTs=Date.now();
+   }catch(e){console.warn('[AGENDADOS ML] indisponível — sem agendamento nesta carga',e);}
+ }
+ // chave filial + pedido + NF (se a linha agendada ainda não tem NF gravada, vale filial + pedido)
+ function agendadoDe(x){
+   const l=agendMap.get(String(x.filial)+'|'+nz(x.pedido));if(!l)return '';
+   const nf=nz(x.nf);
+   const achou=l.filter(a=>!a.nota||!nf||a.nota===nf).map(a=>a.data).filter(Boolean).sort();
+   return achou[0]||'';
+ }
  let viaVoo=null;
  function carregar(opts){
    if(viaVoo)return viaVoo;
@@ -13282,9 +13420,10 @@ try{preencherTransportadoras?.();renderListaTransportadorasModal?.();}catch(e){}
      if(!silencioso||!viaUlt.imp)viaUlt.imp='';
      temProxima=dados.length>TAM;
      if(temProxima)dados=dados.slice(0,TAM);
+     await carregarAgendados();
      base=dados
        .filter(x=>!window.CE_CLIENTE_IGNORADO?.(x.cliente_codigo??''))
-       .map(x=>({...x,transportadora:normTr(x.transportadora),hora_saida:String(x.hora_autorizacao||'').slice(0,5)}));
+       .map(x=>{const ag=agendadoDe(x);return {...x,transportadora:normTr(x.transportadora),hora_saida:String(x.hora_autorizacao||'').slice(0,5),...(ag?{data_limite:ag,agendado:ag}:{})};});
      window.ceViaDadosAtuais=base;
      preencherTransportes();
      render();
@@ -13322,7 +13461,7 @@ try{preencherTransportadoras?.();renderListaTransportadorasModal?.();}catch(e){}
  function ceViaAtrasadoItem(x){
    const obj={transporte:x.transportadora,filial:x.filial,data:x.data_saida_entrada,hora:x.hora_saida,data_limite:x.data_limite};
    const corteTexto=String(window.ceCorteTexto?.(x.transportadora,x.filial)||'').toLowerCase();
-   const uteis=corteTexto.includes('útil')||corteTexto.includes('uteis')||corteTexto.includes('úteis');
+   const uteis=!x.agendado&&(corteTexto.includes('útil')||corteTexto.includes('uteis')||corteTexto.includes('úteis'));
    const dl=uteis?(window.ceDataLimite?.(obj)||x.data_limite||''):(x.data_limite||window.ceDataLimite?.(obj)||'');
    const tempo=window.ceTempoRestante?.({...obj,data_limite:dl})||'—';
    return String(tempo).toUpperCase()==='ATRASADO';
@@ -13364,7 +13503,7 @@ try{preencherTransportadoras?.();renderListaTransportadorasModal?.();}catch(e){}
      a=a.filter(x=>{
        const obj={transporte:x.transportadora,filial:x.filial,data:x.data_saida_entrada,hora:x.hora_saida,data_limite:x.data_limite};
        const ct=String(window.ceCorteTexto?.(x.transportadora,x.filial)||'').toLowerCase();
-       const uteis=ct.includes('útil')||ct.includes('uteis')||ct.includes('úteis');
+       const uteis=!x.agendado&&(ct.includes('útil')||ct.includes('uteis')||ct.includes('úteis'));
        const dl=String((uteis?(window.ceDataLimite?.(obj)||x.data_limite):(x.data_limite||window.ceDataLimite?.(obj)))||'').slice(0,10);
        if(!/^\d{4}-\d{2}-\d{2}$/.test(dl))return true; // sem data limite reconhecível: não esconde
        return dl<=hoje&&dl>=ini;
@@ -13392,12 +13531,12 @@ try{preencherTransportadoras?.();renderListaTransportadorasModal?.();}catch(e){}
    host.innerHTML=`<div class="ce-sb-pager"><button id="v3-ant" ${pagina===0?'disabled':''}>‹ Anterior</button><span>Página ${pagina+1} · XMLS · API anon</span><button id="v3-prox" ${temProxima?'':'disabled'}>Próxima ›</button></div><table class="via-exp-table"><thead><tr><th></th><th data-sort="filial">FILIAL</th><th data-sort="nf">NF</th><th data-sort="pedido">PEDIDO</th><th data-sort="cliente_codigo">CLIENTE</th><th data-sort="transportadora">TRANSPORTE</th><th data-sort="total_unidades">QTD.</th><th data-sort="volume">VOLUME</th><th data-sort="data_saida_entrada">DATA FAT.</th><th>HORÁRIO AUT.</th><th>CORTE</th><th data-sort="data_limite">DATA LIMITE</th><th>TEMPO RESTANTE</th><th>OBSERVAÇÃO</th></tr></thead><tbody>${a.map(x=>{
      const obj={transporte:x.transportadora,filial:x.filial,data:x.data_saida_entrada,hora:x.hora_saida,data_limite:x.data_limite};
      const corteTexto=String(window.ceCorteTexto?.(x.transportadora,x.filial)||'');
-     const regraDiasUteis=corteTexto.toLowerCase().includes('útil')||corteTexto.toLowerCase().includes('uteis')||corteTexto.toLowerCase().includes('úteis');
+     const regraDiasUteis=!x.agendado&&(corteTexto.toLowerCase().includes('útil')||corteTexto.toLowerCase().includes('uteis')||corteTexto.toLowerCase().includes('úteis'));
      const dl=regraDiasUteis ? (window.ceDataLimite?.(obj)||x.data_limite||'') : (x.data_limite||window.ceDataLimite?.(obj)||'');
      const tempo=window.ceTempoRestante?.({...obj,data_limite:dl})||'—';
      const atrasado=String(tempo).toUpperCase()==='ATRASADO';
      const k=`${x.filial}|${x.nf}|${x.pedido}`;
-     return `<tr><td class="via-status-cell"><span class="via-dot ${atrasado?'late':'ok'}" title="${atrasado?'Fora do prazo':'Dentro do prazo'}"></span></td><td>${esc(x.filial)}</td><td class="mono">${esc(x.nf)}</td><td class="mono">${esc(x.pedido)}</td><td class="mono">${esc(x.cliente_codigo||'—')}</td><td>${esc(x.transportadora||'—')}</td><td class="mono">${esc(x.total_unidades??'—')}</td><td class="mono">${esc(x.volume??'—')}</td><td>${esc(br(x.data_saida_entrada))}</td><td class="mono">${esc(x.hora_saida||'—')}</td><td class="mono">${esc(window.ceCorteTexto?.(x.transportadora,x.filial)||'—')}</td><td class="mono">${esc(dl?br(dl):'—')}</td><td class="mono">${esc(tempo)}</td><td class="ce-obs-cell"><span class="ce-obs-inline">${esc(window.CE_OBS?.get(k)||'—')}</span><button type="button" class="ce-obs-pencil" data-key="${esc(k)}" data-ref="${esc(`Filial ${x.filial} · NF ${x.nf} · Pedido ${x.pedido}`)}" title="Adicionar ou editar observação">✎</button></td></tr>`;
+     return `<tr><td class="via-status-cell"><span class="via-dot ${atrasado?'late':'ok'}" title="${atrasado?'Fora do prazo':'Dentro do prazo'}"></span></td><td>${esc(x.filial)}</td><td class="mono">${esc(x.nf)}</td><td class="mono">${esc(x.pedido)}${x.agendado?` <span class="ce-agend" title="Pedido agendado no Mercado Livre — envio em ${esc(br(x.agendado))}">📅 ${esc(br(x.agendado).slice(0,5))}</span>`:''}</td><td class="mono">${esc(x.cliente_codigo||'—')}</td><td>${esc(x.transportadora||'—')}</td><td class="mono">${esc(x.total_unidades??'—')}</td><td class="mono">${esc(x.volume??'—')}</td><td>${esc(br(x.data_saida_entrada))}</td><td class="mono">${esc(x.hora_saida||'—')}</td><td class="mono">${esc(window.ceCorteTexto?.(x.transportadora,x.filial)||'—')}</td><td class="mono">${esc(dl?br(dl):'—')}</td><td class="mono">${esc(tempo)}</td><td class="ce-obs-cell"><span class="ce-obs-inline">${esc(window.CE_OBS?.get(k)||'—')}</span><button type="button" class="ce-obs-pencil" data-key="${esc(k)}" data-ref="${esc(`Filial ${x.filial} · NF ${x.nf} · Pedido ${x.pedido}`)}" title="Adicionar ou editar observação">✎</button></td></tr>`;
    }).join('')}</tbody></table>`;
    $('v3-ant')?.addEventListener('click',()=>{if(pagina>0){pagina--;carregar()}});
    $('v3-prox')?.addEventListener('click',()=>{if(temProxima){pagina++;carregar()}});
@@ -16061,7 +16200,7 @@ body.ce-v184-dark .empty .big{filter:grayscale(.3) brightness(.9)}
   setInterval(()=>{ if(window.ceFilialTravadaAtual&&window.ceFilialTravadaAtual()) aplicarTrava(); },3000);
 })();
 </script>
-<div id="ce-build-badge" title="Versão do arquivo em uso" style="position:fixed;left:6px;bottom:4px;z-index:2147483600;font:10px/1 system-ui,sans-serif;color:#64748b;background:rgba(255,255,255,.75);padding:2px 6px;border-radius:4px;pointer-events:none">V216 · 03/11</div>
+<div id="ce-build-badge" title="Versão do arquivo em uso" style="position:fixed;left:6px;bottom:4px;z-index:2147483600;font:10px/1 system-ui,sans-serif;color:#64748b;background:rgba(255,255,255,.75);padding:2px 6px;border-radius:4px;pointer-events:none">V223 · 06/11</div>
 <script>
 /* V199 — AVISO VISUAL À PROVA DE NAVEGADOR: se o Chrome estiver bloqueando as caixas de diálogo
    ("Impedir que esta página crie diálogos adicionais"), alert() volta na hora sem mostrar nada e o operador
