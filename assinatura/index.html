@@ -16473,7 +16473,24 @@ body.ce-assinatura-only #ce-cel-barra button.confirmar{background:#b42318;border
   setInterval(atualizar,700);
 })();
 </script>
-<div id="ce-build-badge" title="Versão do arquivo em uso" style="position:fixed;left:6px;bottom:4px;z-index:2147483600;font:10px/1 system-ui,sans-serif;color:#64748b;background:rgba(255,255,255,.75);padding:2px 6px;border-radius:4px;pointer-events:none">Celular V225 · 02/12</div>
+<script id="ce-celular-zoom-desktop">
+/* Se o Chrome do celular abrir o site em "Versão para computador" (largura ~980px, letras minúsculas),
+   amplia a página para o tamanho de celular. Em modo normal não faz nada. */
+(function(){
+  function ajustar(){
+    try{
+      var sw=Math.min(screen.width,screen.height),iw=window.innerWidth,el=document.documentElement;
+      var toque=(navigator.maxTouchPoints||0)>0;
+      if(toque&&sw>0&&sw<=600&&iw>sw*1.4){el.style.zoom=String(iw/sw);}
+      else if(el.style.zoom){el.style.zoom='';}
+    }catch(e){}
+  }
+  ajustar();
+  window.addEventListener('resize',ajustar);
+  window.addEventListener('orientationchange',function(){setTimeout(ajustar,300)});
+})();
+</script>
+<div id="ce-build-badge" title="Versão do arquivo em uso" style="position:fixed;left:6px;bottom:4px;z-index:2147483600;font:10px/1 system-ui,sans-serif;color:#64748b;background:rgba(255,255,255,.75);padding:2px 6px;border-radius:4px;pointer-events:none">Celular V225 · 02/12 b</div>
 <script>
 /* V199 — AVISO VISUAL À PROVA DE NAVEGADOR: se o Chrome estiver bloqueando as caixas de diálogo
    ("Impedir que esta página crie diálogos adicionais"), alert() volta na hora sem mostrar nada e o operador
