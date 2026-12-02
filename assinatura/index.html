@@ -1,5 +1,24 @@
 <!DOCTYPE html>
+<!-- APP CELULAR V225: Central V225 + tela única de assinatura (romaneio: transportadora, NFs, volumes; dados do motorista/cliente; assinatura). Carrega só romaneios pendentes de assinatura; mostra quantidade de NFs e volumes (sem lista de NFs); não carrega Histórico, Via Leitor nem observações. -->
+<!-- V225: (1) motoboy CANCELADO no site dos motoboys = status "Cancelado" no Histórico e some do Via Leitor (rode o bloco 33); (2) observação rápida "Correção de NF" no Via Leitor: a NF some da lista e o Histórico mostra o status "Correção de NF". -->
 <!-- V178: Histórico consulta postagens diretamente no Supabase por NF+filial para definir coletado -->
+<!-- V223: "Gerado por" só aparece depois que o romaneio é finalizado; romaneio aberto mostra "—". -->
+<!-- V222: "Gerado por" usa SOMENTE o responsável escolhido ao finalizar (removido o uso do bipador das NFs). Romaneios antigos sem o nome gravado mostram "—". -->
+<!-- V221: "Gerado por" = responsável escolhido ao finalizar/assinar o romaneio; agora GRAVADO no banco (romaneios.gerado_por — rode o bloco 30). Sem a coluna, a Central segue funcionando (fallback). -->
+<!-- V220: "Gerado por" do romaneio mostra o nome de quem bipou/gerou (usa os bipadores das NFs quando o nome do finalizador não estiver guardado). -->
+<!-- V219: agendados do Mercado Livre DESLIGADOS na Via Leitor (data limite volta à regra normal; nenhuma leitura de v_pedidos_agendados_ml). Código mantido; religa com window.CE_AGENDADOS_ML=true. -->
+<!-- V218: IMPRESSÃO DO ROMANEIO no modelo do site principal (A4, 1 linha por NF, 28 NFs/página, cabeçalho empresa/transportadora/data, assinatura em todas as páginas). Se o pop-up for bloqueado, usa a impressão antiga. -->
+<!-- V217: Via Leitor — pedido AGENDADO do Mercado Livre (view v_pedidos_agendados_ml, coletor a cada 20 min; chave filial+pedido+NF) usa a data agendada como DATA LIMITE: some do Via Leitor até o dia agendado. Sem agendamento = regra normal. -->
+<!-- V216: romaneio ZERADO (0 NFs) e ainda não assinado pode ser excluído por qualquer usuário; com NFs ou já assinado continua só ADMIN. -->
+<!-- V215: MERCADO LIVRE — ao finalizar o romaneio pergunta "Coleta" (fluxo normal, com assinatura) ou "Envio na agência" (escolhe quem leva: Andrey/Nathiele/Cassio e finaliza sozinho, sem assinatura). -->
+<!-- V214: a lista de motoristas (Assinar Retirada e Finalizar romaneio) mostra só quem tem MAIS DE 5 registros em romaneios assinados (view v_motoristas_uso, bloco 28). Quem tem menos entra por "+ Informar outro". -->
+<!-- V213: ENVIOS - MARKET (MARKETPLACES) não precisa de assinatura: o romaneio dessa transportadora tem o botão "Finalizar coleta", que marca a coleta das NFs e fecha o romaneio sem passar por Assinar Retirada. -->
+<!-- V212: Histórico de postagens usa a MESMA base compartilhada do site (view v_postagens_painel): uma única consulta por página, já com status, romaneio, coleta, retirada e rastreios; opcionalmente passa pela cópia compartilhada de 5 min (CE_CACHE_COMPARTILHADO_URL). Se a view falhar, volta ao método antigo. -->
+<!-- V211: Histórico de postagens carrega mais rápido — as consultas em lote ao Supabase (complemento de NFs, chaves, postagens, rastreios e romaneios) agora rodam em paralelo (5 por vez) em vez de uma depois da outra; mesmo resultado, mesma quantidade de dados. -->
+<!-- V210: Histórico de postagens — RETIRA passa a mostrar o romaneio e a coleta (data/hora da retirada ou da assinatura); o código do romaneio também aparece nas linhas lidas direto do banco; o relatório de coletas inclui retiradas do dia que ainda não tinham coleta na postagem. -->
+<!-- V209: Via Leitor atualiza no mesmo minuto (par) em todos os PCs. -->
+<!-- V208: Via Leitor — atualização automática só baixa a lista quando mudou (egress). -->
+<!-- V207: código de romaneio conferido no banco (corrige 409 romaneios_codigo_key por causa da janela de 30 dias) e retry automático; romaneio que falha ao gravar não fica fantasma na tela. -->
 <!-- V206: contas travadas por empresa (bbb = BB Baterias · bbdi = Equipatech) também ficam sem a opção de ver/assinar romaneios da outra empresa (aba Assinar/Confirmar retirada e Geral bipado) -->
 <!-- V205: Histórico geral — as listas de retiradas e de cancelamentos passam a ser guardadas por 5 min e buscadas em paralelo (antes eram baixadas inteiras, uma após a outra, a CADA abertura/página/filtro); o botão Atualizar continua forçando dados novos -->
 <!-- V204: janela da carga reduzida de 90 para 30 dias (os 2 dias de folga cobrem o filtro "Últimos 30 dias" do Resumo) -->
@@ -45,6 +64,22 @@
 <meta charset="UTF-8">
 <script>window.CE_ASSINATURA_ONLY=true;</script>
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1">
+<!-- APP CELULAR (PWA): permite "Instalar aplicativo" no Chrome e "Adicionar à Tela de Início" no iPhone -->
+<link rel="manifest" href="./manifest.webmanifest">
+<meta name="theme-color" content="#121A24">
+<link rel="icon" type="image/png" href="./icon-192.png">
+<link rel="apple-touch-icon" href="./icon-192.png">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Assinaturas">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<script>
+if('serviceWorker' in navigator){
+  window.addEventListener('load',function(){
+    navigator.serviceWorker.register('./sw.js').catch(function(e){console.warn('[PWA] service worker não registrado',e)});
+  });
+}
+</script>
 <title>Assinatura de Retirada — Central de Expedição</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600;700&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
@@ -2351,6 +2386,7 @@
 .ce-senha-actions button{border:1px solid #cbd5e1;border-radius:6px;padding:9px 13px;background:#fff;cursor:pointer;font-weight:700}
 #ce-senha-salvar{background:#0b78c8;color:#fff;border-color:#0b78c8}
 </style>
+<style>.ce-agend{display:inline-block;margin-left:4px;padding:1px 6px;border-radius:10px;background:#e8f1fe;color:#0b5cad;font-size:10px;font-weight:700;white-space:nowrap}</style>
 </head>
 <body><div class="app-shell">
 
@@ -3274,7 +3310,7 @@
       <select id="finalizar-motorista-select">
         <option value="">Selecione o motorista</option>
       </select>
-      <div class="finalizar-ajuda">A lista mostra somente motoristas ativos cadastrados para a transportadora deste romaneio.</div>
+      <div class="finalizar-ajuda">A lista mostra os motoristas frequentes (mais de 5 registros) desta transportadora. Para os demais, use “+ Cadastrar novo motorista”.</div>
       <div class="finalizar-ajuda" id="finalizar-motorista-status" style="margin-top:3px;"></div>
     </div>
     <div id="finalizar-motorista-manual" class="grid2" style="display:none;margin-top:12px;">
@@ -3554,6 +3590,13 @@
       if(tentativa===0 && ceJwtExpirado(r.status,j,t) && await ceRenovarSessao()){
         return ceOpReq(method,path,body,prefer,1);
       }
+      // V221: se a coluna romaneios.gerado_por ainda não existe no banco (bloco 30 não rodado), segue sem ela.
+      if(tentativa<2 && r.status>=400 && r.status<500 && /gerado_por/.test(t||'')){
+        window.CE_SEM_GERADO_POR=true;
+        console.warn('[GERADO POR] coluna romaneios.gerado_por não existe — rode o bloco 30. Seguindo sem gravar o responsável.');
+        const limpa=o=>{ if(Array.isArray(o)) o.forEach(limpa); else if(o&&typeof o==='object') delete o.gerado_por; return o; };
+        return ceOpReq(method,String(path).replace(/,gerado_por/g,''),body===undefined?undefined:limpa(body),prefer,2);
+      }
       const err=new Error('Supabase HTTP '+r.status+' — '+(j?.message||t||r.statusText));
       err.status=r.status;err.supabase=j||t;console.error('[SUPABASE OPERACIONAL]',method,path,err.supabase);throw err;
     }
@@ -3573,7 +3616,9 @@
       ...(rom.motorista_nome?{motorista_nome:rom.motorista_nome}:{}),
       ...(rom.motorista_cpf?{motorista_cpf:String(rom.motorista_cpf).replace(/\D/g,'')}:{}),
       ...(rom.assinatura&&rom._sigDirty?{assinatura:rom.assinatura}:{}),
-      ...(rom.assinado_em?{assinado_em:rom.assinado_em}:{})
+      ...(rom.assinado_em?{assinado_em:rom.assinado_em}:{}),
+      // V221: responsável escolhido ao finalizar/assinar (coluna romaneios.gerado_por — bloco 30)
+      ...((!window.CE_SEM_GERADO_POR&&(rom.entregador_nome||rom.gerado_por_bipador))?{gerado_por:String(rom.entregador_nome||rom.gerado_por_bipador)}:{})
     };
   }
   // V189 (P0-1): vínculo NF -> romaneio SOMENTE por correspondência exata (uuid ou código único).
@@ -3582,25 +3627,64 @@
   // Enquanto a função não existir no banco (404), cai no contador local de sempre (max+1).
   // Evita dois usuários gerarem o mesmo código ao mesmo tempo.
   let CE_RPC_COD_DISPONIVEL=true;
+  // V207: a memória só tem ~30 dias de romaneios, então um código vindo da sequência/contador pode já existir no banco
+  // (erro 409 romaneios_codigo_key). Agora cada candidato é CONFERIDO no banco antes de ser usado.
+  async function ceCodigoRomaneioExisteNoBanco(cod){
+    const r=await ceOpReq('GET','romaneios?select=id&codigo=eq.'+encodeURIComponent(cod)+'&limit=1');
+    return Array.isArray(r)&&r.length>0;
+  }
+  async function ceMaiorCodigoRomaneioNoBanco(){
+    try{
+      const r=await ceOpReq('GET','romaneios?select=codigo&codigo=like.RM-*&order=codigo.desc&limit=1');
+      return parseInt(String(r?.[0]?.codigo||'').replace(/\D/g,''),10)||0;
+    }catch(e){console.warn('[CÓDIGO ROMANEIO] não consegui ler o maior código do banco',e);return 0;}
+  }
   async function ceNovoCodigoRomaneio(){
-    if(CE_RPC_COD_DISPONIVEL){
-      for(let t=0;t<3;t++){
+    let sincronizou=false;
+    for(let t=0;t<12;t++){
+      let cod='';
+      if(CE_RPC_COD_DISPONIVEL&&t<4){
         try{
           const r=await ceOpReq('POST','rpc/ce_proximo_codigo_romaneio',{});
-          const cod=String(Array.isArray(r)?(r[0]?.ce_proximo_codigo_romaneio??r[0]??''):(r??'')).trim();
-          if(/^RM-\d+$/.test(cod)&&!romaneios.some(x=>String(x.id)===cod)){
-            counters.romaneio=Math.max(counters.romaneio||0,parseInt(cod.replace(/\D/g,''),10)||0);
-            return cod;
-          }
-          // código já presente na memória: pede o próximo
+          const c=String(Array.isArray(r)?(r[0]?.ce_proximo_codigo_romaneio??r[0]??''):(r??'')).trim();
+          if(/^RM-\d+$/.test(c))cod=c;
         }catch(e){
-          if(e&&(e.status===404||e.status===400)){CE_RPC_COD_DISPONIVEL=false;break;}  // função ainda não criada
-          console.warn('[CÓDIGO ROMANEIO] falha na sequência, usando contador local',e);break;
+          if(e&&(e.status===404||e.status===400)){CE_RPC_COD_DISPONIVEL=false;}  // função ainda não criada
+          else console.warn('[CÓDIGO ROMANEIO] falha na sequência, usando contador local',e);
         }
       }
+      if(!cod){
+        if(!sincronizou){sincronizou=true;counters.romaneio=Math.max(counters.romaneio||0,await ceMaiorCodigoRomaneioNoBanco());}
+        counters.romaneio++;
+        cod='RM-'+pad(counters.romaneio);
+      }
+      const n=parseInt(cod.replace(/\D/g,''),10)||0;
+      let usado=romaneios.some(x=>String(x.id)===cod);
+      if(!usado){
+        try{usado=await ceCodigoRomaneioExisteNoBanco(cod);}
+        catch(e){console.warn('[CÓDIGO ROMANEIO] não consegui conferir no banco',e);}
+      }
+      if(!usado){counters.romaneio=Math.max(counters.romaneio||0,n);return cod;}
+      counters.romaneio=Math.max(counters.romaneio||0,n);  // já existe: tenta o próximo
+      if(!sincronizou){sincronizou=true;counters.romaneio=Math.max(counters.romaneio,await ceMaiorCodigoRomaneioNoBanco());}
     }
-    counters.romaneio++;
-    return 'RM-'+pad(counters.romaneio);
+    throw new Error('Não consegui gerar um código de romaneio livre. Atualize a página e tente de novo.');
+  }
+  // V207: grava um romaneio recém-criado; se outro usuário pegou o mesmo código no mesmo instante (409), troca o código e tenta de novo.
+  // Se não conseguir gravar, tira o romaneio da memória (antes ele ficava "fantasma" na tela, sem existir no banco).
+  async function ceSalvarRomaneioNovo(rom){
+    try{
+      for(let t=0;t<4;t++){
+        try{await Promise.all([saveRomaneios(),saveCounters()]);return rom;}
+        catch(e){
+          if(!/romaneios_codigo_key/.test(String(e?.message||e))||t===3)throw e;
+          rom.id=await ceNovoCodigoRomaneio();
+        }
+      }
+    }catch(e){
+      const i=romaneios.indexOf(rom);if(i>=0)romaneios.splice(i,1);
+      throw e;
+    }
   }
   const CE_IDX={arr:null,len:-1,uuid:new Map(),cod:new Map()};
   function ceIdxRom(){
@@ -3699,7 +3783,7 @@
     return {dia,ts:dia+'T00:00:00-03:00'};
   }
   const CE_MIN_INTERVALO_MS=20*1000;
-  const CE_ROM_COLS='id,codigo,empresa,filial,transportadora,data,status,criado_em,atualizado_em,assinado_em,motorista_nome,motorista_cpf';
+  const CE_ROM_COLS='id,codigo,empresa,filial,transportadora,data,status,criado_em,atualizado_em,assinado_em,motorista_nome,motorista_cpf,gerado_por';
   const CE_POST_COLS='id,romaneio_id,empresa,filial,nf,chave_nfe,rastreio,pedido,cliente_nome,transporte_original,transporte_romaneio,volume,bipador,embalador,status,divergencia,bipada_em,criado_em,atualizado_em,coleta_em';
   function ceStable(row){
     const o={...row};delete o.atualizado_em;
@@ -3732,7 +3816,8 @@
       data_iso:x.data||'',itens:[],status:x.status||'aberto',criado_em:x.criado_em||'',
       // V189: assinatura NÃO vem na carga geral; é buscada sob demanda (ceGarantirAssinatura).
       assinatura:null,assinado_em:x.assinado_em||null,motorista_nome:x.motorista_nome||'',
-      motorista_cpf:x.motorista_cpf||''
+      motorista_cpf:x.motorista_cpf||'',
+      ...(x.gerado_por?{gerado_por_bipador:x.gerado_por,entregador_nome:x.gerado_por}:{})
     };
   }
   function ceMapPost(x,rom){
@@ -3763,7 +3848,40 @@
     counters.romaneio=Math.max(0,...numsR);
     counters.postagem=postagens.length;
   }
+  // APP CELULAR: carrega SÓ os romaneios pendentes de assinatura (e as NFs deles, uma vez só) — não a janela de 30 dias da Central.
+  async function ceCargaCelular(){
+    const rs=await ceOpPaginar('romaneios?select='+CE_ROM_COLS+'&status=eq.aguardando_assinatura&order=criado_em.asc,id.asc');
+    const antigos=new Map(romaneios.map(r=>[r.uuid,r]));
+    const porUuid=new Map(),novosRom=[],faltam=[];
+    for(const x of rs){
+      const velho=antigos.get(x.id);
+      if(velho&&!ceRomSujo(velho)&&(velho.itens||[]).length){
+        const itens=velho.itens,ass=velho.assinatura;
+        Object.assign(velho,ceMapRom(x));velho.itens=itens;velho.assinatura=ass||null;
+        novosRom.push(velho);porUuid.set(x.id,velho);
+      }else{
+        const r=ceMapRom(x);novosRom.push(r);porUuid.set(x.id,r);faltam.push(x.id);
+      }
+    }
+    const codigosMantidos=new Set(novosRom.filter(r=>!faltam.includes(r.uuid)).map(r=>r.id));
+    let novasPost=postagens.filter(p=>codigosMantidos.has(p.romaneio_id));
+    for(let i=0;i<faltam.length;i+=30){
+      const ps=await ceOpPaginar('postagens?select='+CE_POST_COLS+'&romaneio_id=in.('+faltam.slice(i,i+30).join(',')+')&order=criado_em.asc,id.asc');
+      for(const x of ps){
+        const rom=porUuid.get(x.romaneio_id);
+        const p=ceMapPost(x,rom);
+        if(rom&&!rom.itens.includes(p.id))rom.itens.push(p.id);
+        novasPost.push(p);
+      }
+    }
+    romaneios=novosRom;postagens=novasPost;
+    CE_SNAP.rom.clear();CE_SNAP.post.clear();
+    romaneios.forEach(ceMarcarRomLimpo);postagens.forEach(ceMarcarPostLimpo);
+    CE_SYNC.ultimoFull=Date.now();
+    return true;
+  }
   async function ceCargaCompleta(){
+    if(window.CE_ASSINATURA_ONLY)return ceCargaCelular();
     const J=ceJanelaIni();
     const [rs,ps0]=await Promise.all([
       // V203: romaneios da janela OU ainda não assinados (abertos/pendentes nunca ficam de fora)
@@ -4233,7 +4351,7 @@
       uuid:ceOpUUID()
     };
     romaneios.push(rom);
-    await Promise.all([saveRomaneios(),saveCounters()]);
+    await ceSalvarRomaneioNovo(rom);
     renderListaRomaneios();
     return rom;
   };
@@ -5491,6 +5609,27 @@ window.ceAdicionarPostagensNaBaseNativa = async function(romaneioId, itens){
       t.includes('ENVIOS MARKET') ||
       t.includes('MARKET')
     );
+  }
+
+  // V213: ENVIOS - MARKET / ENVIOS - MARKETPLACES (e MAGALU, que é equivalente) NÃO exigem assinatura.
+  function transporteEhEnviosMarket(nome){
+    const g=normalizarGrupoTransporte(nome);
+    return g==='ENVIOS - MARKET' || g==='MAGALU';
+  }
+
+  function transporteEhMercadoLivre(nome){
+    return normalizarGrupoTransporte(nome)==='MERCADO LIVRE';
+  }
+  // V215: romaneio fechado sem assinatura (ENVIOS - MARKET ou envio na agência do Mercado Livre)
+  function romSemAssinatura(rom){
+    const n=String(rom?.motorista_nome||'').toUpperCase();
+    return n==='SEM ASSINATURA' || n.startsWith('ENVIO NA AGENCIA') || n.startsWith('ENVIO NA AGÊNCIA');
+  }
+  function textoSemAssinatura(rom){
+    const n=String(rom?.motorista_nome||'');
+    const m=n.match(/^ENVIO NA AG[ÊE]NCIA\s*-\s*(.+)$/i);
+    if(m) return 'Enviado na agência por <b>'+escapeHtml(m[1])+'</b> (sem assinatura)';
+    return 'Coleta finalizada <b>sem assinatura</b>';
   }
 
   function transporteEhCorreios(nome){
@@ -6806,6 +6945,7 @@ $$('[data-ciencia-transporte]',host).forEach(btn=>{
   }
   async function ceEnriquecerItensRomaneioXmls(itens){
     const lista=Array.isArray(itens)?itens:[];
+    if(window.CE_ASSINATURA_ONLY) return lista;   // APP CELULAR: sem lista de NFs na tela, não precisa buscar XML de cada NF (era o que demorava ~1 min)
     const faltantes=lista.filter(i=>{
       ceAplicarDadosXmlItem(i);
       return !i.cliente_nome || i.valor_nf===undefined || i.valor_nf===null || i.valor_nf==='';
@@ -6982,12 +7122,57 @@ $$('[data-ciencia-transporte]',host).forEach(btn=>{
 
   // O botão primeiro abre a identificação. O romaneio só é fechado depois que
   // um bipador cadastrado é confirmado no modal.
+  // V213: "Finalizar coleta" das transportadoras sem assinatura (ENVIOS - MARKET): marca a coleta de TODAS as NFs,
+  // fecha o romaneio (status assinado, sem assinatura) e NÃO manda para Assinar Retirada.
+  let ceFinalizandoSemAssinatura=false;
+  async function finalizarColetaSemAssinatura(romId,opts){
+    opts=opts||{};
+    if(ceFinalizandoSemAssinatura) return;
+    const rom = romaneios.find(r=>r.id===romId);
+    if(!rom) return;
+    if(rom.status !== 'aberto'){ showToast('Este romaneio já foi finalizado.'); return; }
+    const itens = itensDoRomaneio(rom);
+    if(!itens.length){ showToast('Este romaneio ainda não tem nenhuma NF bipada.'); return; }
+    ceFinalizandoSemAssinatura=true;
+    try{
+      const agora=new Date().toISOString();
+      // 1) coleta nas postagens PRIMEIRO (com o romaneio ainda aberto)
+      itens.forEach(p=>{ p.coleta_em=agora; });
+      rom.coleta_em=agora;
+      rom.finalizado_em=agora;
+      if(!rom.gerado_por_bipador) rom.gerado_por_bipador=window.ceBipadorSessao||'';
+      await savePostagens();
+      // 2) só depois fecha o romaneio (sem assinatura)
+      const rotulo=opts.agenciaQuem?('ENVIO NA AGÊNCIA - '+String(opts.agenciaQuem).toUpperCase()):'SEM ASSINATURA';
+      if(opts.agenciaQuem){ rom.levado_agencia_por=opts.agenciaQuem; rom.retirado_por=rotulo; rom.retirado_em=agora; }
+      Object.assign(rom,{status:'assinado',assinado_em:agora,assinado_por:rotulo,motorista_nome:rotulo});
+      await saveRomaneios();
+      showToast((opts.agenciaQuem?'Envio na agência registrado ('+opts.agenciaQuem+') — ':'Coleta finalizada — ')+rom.id+' ('+itens.length+' NF'+(itens.length>1?'s':'')+'), sem assinatura.');
+      renderAll();
+    }catch(e){
+      console.error('[FINALIZAR COLETA SEM ASSINATURA]',e);
+      alert('Não foi possível finalizar a coleta.\n'+(e?.message||e));
+    }finally{
+      ceFinalizandoSemAssinatura=false;
+    }
+  }
+
   async function finalizarEAssinarRomaneio(romId){
     const rom = romaneios.find(r=>r.id===romId);
     if(!rom) return;
     if(rom.status !== 'aberto'){ abrirRomaneio(romId,'romaneio'); return; }
     const itens = itensDoRomaneio(rom);
     if(!itens.length){ showToast('Este romaneio ainda não tem nenhuma NF bipada.'); return; }
+    if(transporteEhEnviosMarket(rom.transportadora||rom.motorista||'')){
+      if(confirm('Finalizar a coleta do romaneio '+rom.id+' ('+itens.length+' NF'+(itens.length>1?'s':'')+')?\n\nEsta transportadora não precisa de assinatura.')) await finalizarColetaSemAssinatura(romId);
+      return;
+    }
+    // V215: MERCADO LIVRE — coleta (com assinatura) ou envio na agência (sem assinatura, finaliza sozinho)
+    if(transporteEhMercadoLivre(rom.transportadora||rom.motorista||'') && typeof window.ceEscolherSaidaMercadoLivre==='function'){
+      const esc=await window.ceEscolherSaidaMercadoLivre(rom.id,itens.length);
+      if(!esc) return;
+      if(esc.tipo==='agencia'){ await finalizarColetaSemAssinatura(romId,{agenciaQuem:esc.quem}); return; }
+    }
     abrirModalEntregador(romId);
   }
 
@@ -7026,16 +7211,18 @@ $$('[data-ciencia-transporte]',host).forEach(btn=>{
 
       let badge='',acoes='';
       const ehAdminLista=String(window.CE_AUTH?.perfil?.perfil||'').toLowerCase()==='admin';
+      // V216: romaneio zerado (sem nenhuma NF) e não assinado: qualquer usuário pode excluir
+      const podeExcluirLista=ehAdminLista || (itens.length===0 && rom.status!=='assinado');
       if(rom.status==='aberto'){
         badge='<span class="badge badge-aberto">ABERTO</span>';
         const podeNovaColeta=ehCorreios&&coletas.length<3;
-        acoes=`${badge}${ehCorreios?`<button type="button" class="btn btn-success btn-sm" data-finalizar-coleta="${rom.id}" ${podeNovaColeta?'':'disabled title="Limite de 3 coletas atingido"'}>Finalizar${coletas.length?' coleta '+(coletas.length+1):''}</button>`:''}<button type="button" class="btn btn-primary btn-sm" data-finalizar-assinar-lista="${rom.id}">Finalizar e gerar romaneio</button>${ehAdminLista?`<button type="button" class="btn btn-danger btn-sm" data-excluir-romaneio="${rom.id}">Excluir</button>`:''}`;
+        acoes=`${badge}${ehCorreios?`<button type="button" class="btn btn-success btn-sm" data-finalizar-coleta="${rom.id}" ${podeNovaColeta?'':'disabled title="Limite de 3 coletas atingido"'}>Finalizar${coletas.length?' coleta '+(coletas.length+1):''}</button>`:''}<button type="button" class="btn btn-primary btn-sm" data-finalizar-assinar-lista="${rom.id}">${transporteEhEnviosMarket(nomeTransp)?'Finalizar coleta':'Finalizar e gerar romaneio'}</button>${podeExcluirLista?`<button type="button" class="btn btn-danger btn-sm" data-excluir-romaneio="${rom.id}">Excluir</button>`:''}`;
       }else if(rom.status==='aguardando_assinatura'){
         badge='<span class="badge badge-aberto" style="background:#fff3cd;color:#8a5a00;border-color:#f1d27a">PENDENTE DE ASSINATURA</span>';
-        acoes=`${badge}${ehAdminLista?`<button type="button" class="btn btn-danger btn-sm" data-excluir-romaneio="${rom.id}">Excluir</button>`:''}`;
+        acoes=`${badge}${podeExcluirLista?`<button type="button" class="btn btn-danger btn-sm" data-excluir-romaneio="${rom.id}">Excluir</button>`:''}`;
       }else{
         badge='<span class="badge badge-assinado">ASSINADO</span>';
-        acoes=`${badge}${ehAdminLista?`<button type="button" class="btn btn-danger btn-sm" data-excluir-romaneio="${rom.id}">Excluir</button>`:''}`;
+        acoes=`${badge}${podeExcluirLista?`<button type="button" class="btn btn-danger btn-sm" data-excluir-romaneio="${rom.id}">Excluir</button>`:''}`;
       }
 
       const retirada=rom.status==='assinado'&&rom.assinado_em?` · Retirado em ${new Date(rom.assinado_em).toLocaleString('pt-BR')}`:'';
@@ -7122,7 +7309,7 @@ $$('[data-ciencia-transporte]',host).forEach(btn=>{
             <span class="rid mono">${rom.tipo_retira||rom.tipo==='retira' ? 'NF '+escapeHtml(rom.nf_retira||itens[0]?.nf||'—') : escapeHtml(rom.id)}</span>
             <span class="badge badge-aberto">${rom.tipo_retira||rom.tipo==='retira' ? 'AGUARDANDO RETIRADA' : 'AGUARDANDO'}</span>
           </div>
-          <div class="info"><b>${escapeHtml((rom.empresa||empresaAtual).toUpperCase())}</b> · ${rom.tipo_retira||rom.tipo==='retira' ? 'Tipo: <b>RETIRA</b> · Bipado por: <b>'+escapeHtml(rom.bipador_retira||itens[0]?.bipador||'—')+'</b>' : 'Transportadora: <b>'+escapeHtml(rom.transportadora||rom.motorista||'—')+'</b> · Saída: '+escapeHtml(rom.data)} · ${itens.length} volume(s)</div>
+          <div class="info"><b>${escapeHtml((rom.empresa||empresaAtual).toUpperCase())}</b> · ${rom.tipo_retira||rom.tipo==='retira' ? 'Tipo: <b>RETIRA</b> · Bipado por: <b>'+escapeHtml(rom.bipador_retira||itens[0]?.bipador||'—')+'</b>' : 'Transportadora: <b>'+escapeHtml(rom.transportadora||rom.motorista||'—')+'</b> · Saída: '+escapeHtml(rom.data)} · ${itens.length} NF(s) · ${itens.reduce((a,p)=>a+(parseInt(p.volumes??p.volume??1,10)||1),0)} volume(s)</div>
         </div>`;
       }).join('');
     }
@@ -7202,7 +7389,7 @@ $$('[data-ciencia-transporte]',host).forEach(btn=>{
       const assinaturaUltimaPagina = pagina===totalPaginas-1 && rom.status==='assinado'
         ? `<div class="sig-preview" style="margin-top:12px;">
             ${rom.assinatura?`<img src="${rom.assinatura}" alt="assinatura">`:''}
-            <div class="sig-meta">Retirada confirmada por <b>${escapeHtml(rom.motorista_nome||rom.assinado_por||'—')}</b>${rom.motorista_cpf ? '<br>CPF: <b>'+escapeHtml(rom.motorista_cpf)+'</b>' : ''}<br>em ${new Date(rom.assinado_em).toLocaleString('pt-BR')}</div>
+            <div class="sig-meta">${romSemAssinatura(rom)?textoSemAssinatura(rom):'Retirada confirmada por <b>'+escapeHtml(rom.motorista_nome||rom.assinado_por||'—')+'</b>'}${rom.motorista_cpf ? '<br>CPF: <b>'+escapeHtml(rom.motorista_cpf)+'</b>' : ''}<br>em ${new Date(rom.assinado_em).toLocaleString('pt-BR')}</div>
           </div>`
         : '';
 
@@ -7221,7 +7408,7 @@ $$('[data-ciencia-transporte]',host).forEach(btn=>{
             ${rom.status==='assinado' ? ((String(window.CE_AUTH?.perfil?.perfil||'').toLowerCase()==='admin'?`<button class="btn btn-ghost" style="background:rgba(178,58,46,.28);color:#fff;border-color:rgba(255,255,255,.3);margin-right:10px" id="btn-excluir-romaneio-detalhe">Excluir romaneio</button>`:'')+'<div class="stamp">CONFIRMADO</div>') : ''}
           </div>
           <div class="manifest-meta">
-            <div><b>Gerado por</b>${escapeHtml(rom.entregador_nome||rom.gerado_por_bipador||rom.bipador_responsavel||'—')}</div>
+            <div><b>Gerado por</b>${escapeHtml(geradoPorRomaneio(rom))}</div>
             <div><b>Hora</b>${escapeHtml(horaCriacaoRomaneio(rom))}</div>
             <div><b>Notas fiscais</b>${itens.length}</div>
             <div><b>Volumes</b>${totalVolumes}</div>
@@ -7240,6 +7427,91 @@ $$('[data-ciencia-transporte]',host).forEach(btn=>{
 
     container.innerHTML=paginas.join('');
     document.body.classList.add('print-paginado');
+  }
+
+  // V218: IMPRESSÃO DO ROMANEIO NO MODELO DO SITE PRINCIPAL (A4, uma linha por NF, 28 NFs por página,
+  // cabeçalho com empresa/transportadora/data e bloco de assinatura em TODAS as páginas).
+  function ceImprimirRomaneioModelo(rom, w){
+    const itens = itensDoRomaneio(rom);
+    const porNF = new Map();
+    itens.forEach(i=>{
+      const k = String(i.nf||'').trim() || ('?'+(i.id||''));
+      if(!porNF.has(k)) porNF.set(k,{nf:String(i.nf||'—'),chave:i.chave||i.chave_nfe||'',vol:0});
+      const g = porNF.get(k);
+      if(!g.chave) g.chave = i.chave||i.chave_nfe||'';
+      g.vol += parseInt(i.volumes,10)||1;
+    });
+    const lista = [...porNF.values()];
+    const totalVolumes = lista.reduce((t,r)=>t+r.vol,0);
+    const porPagina = 28;
+    const totalPag = Math.max(1, Math.ceil(lista.length/porPagina));
+    const nomeTransp = rom.transportadora||rom.motorista||'';
+    const dt = dadosTransportadoraRomaneio(nomeTransp);
+    const filiais = [...new Set(itens.map(i=>String(i.filial||'').trim()).filter(Boolean))];
+    if(!filiais.length && /^(0101|0102|1020)$/.test(String(rom.filial||'').trim())) filiais.push(String(rom.filial).trim());
+    const filiaisTxt = filiais.join(', ');
+    const empresa = String(rom.empresa||'').trim() || (filiais.includes('1020')?'BB Baterias':'Equipatech');
+    const d0 = rom.criado_em ? new Date(rom.criado_em) : null;
+    const dataRom = d0 && !Number.isNaN(d0.getTime()) ? d0.toLocaleDateString('pt-BR') : '—';
+    const gerado = new Date().toLocaleString('pt-BR',{timeZone:'America/Sao_Paulo'});
+    const assinado = String(rom.status||'').toLowerCase()==='assinado';
+    const semAss = romSemAssinatura(rom);
+    const quando = rom.assinado_em ? fmtDataHoraRomaneio(rom.assinado_em) : '';
+    const responsavel = assinado ? (rom.motorista_nome||rom.assinado_por||'—') : '';
+    const documento = assinado ? (rom.motorista_cpf||'—') : '';
+    const caixa = assinado
+      ? (semAss ? '<div class="ass-sem">'+textoSemAssinatura(rom)+'</div>'
+                : (rom.assinatura ? '<img src="'+escapeHtml(rom.assinatura)+'" alt="assinatura">' : ''))
+      : '';
+    const bloco = '<div class="ass">'
+      +'<div class="ass-dados">'
+      +'<div><b>Responsável pela coleta:</b> '+escapeHtml(responsavel)+'</div>'
+      +'<div><b>Documento:</b> '+escapeHtml(documento)+'</div>'
+      +'<div><b>Data/Hora da assinatura:</b> '+escapeHtml(assinado?quando:'')+'</div>'
+      +'</div>'
+      +'<div class="ass-caixa">'+caixa+'</div>'
+      +'<div class="ass-leg">'+(semAss?'Coleta finalizada sem assinatura':'Assinatura digital do responsável pela coleta')+'</div>'
+      +'</div>';
+    const paginas = [];
+    for(let p=0;p<totalPag;p++){
+      const fatia = lista.slice(p*porPagina,(p+1)*porPagina);
+      const linhas = fatia.map(r=>'<tr><td>'+escapeHtml(r.nf)+'</td><td>'+escapeHtml(r.chave||'—')+'</td><td class="c">'+r.vol+'</td></tr>').join('');
+      paginas.push('<section class="pg">'
+        +'<div class="cab">'
+        +'<div class="cab-e">'+escapeHtml(empresa)+(filiaisTxt?'<br><span class="fil">Filial(is): '+escapeHtml(filiaisTxt)+'</span>':'')+'</div>'
+        +'<div class="cab-c"><b>Romaneio Nº '+escapeHtml(rom.id)+'</b><br>'+escapeHtml(dt.nome)+(dt.cnpj?'<br>CNPJ: '+escapeHtml(dt.cnpj):'')+'</div>'
+        +'<div class="cab-d">Data: '+escapeHtml(dataRom)+'<br>NFs: '+lista.length+'<br>Volumes: '+totalVolumes+'<br>Página: '+(p+1)+'/'+totalPag+'</div>'
+        +'</div>'
+        +'<table><thead><tr><th>Nota Fiscal</th><th>Chave de Acesso</th><th class="c">Volumes</th></tr></thead><tbody>'
+        +(linhas||'<tr><td colspan="3">Sem itens</td></tr>')+'</tbody></table>'
+        +'<div class="rodape">'+bloco+'<div class="gerado">Romaneio '+escapeHtml(rom.id)+' | Gerado em: '+escapeHtml(gerado)+'</div></div>'
+        +'</section>');
+    }
+    const css = '@page{size:A4;margin:10mm}'
+      +'*{box-sizing:border-box}'
+      +'body{margin:0;font-family:Arial,Helvetica,sans-serif;color:#111;font-size:9px}'
+      +'.pg{position:relative;height:276mm;page-break-after:always;padding-bottom:62mm}'
+      +'.pg:last-child{page-break-after:auto}'
+      +'.cab{display:flex;justify-content:space-between;align-items:flex-start;border-bottom:1px solid #999;padding-bottom:6px;margin-bottom:8px}'
+      +'.cab-e{font-weight:700;font-size:12px;width:30%}'
+      +'.fil{font-weight:400;font-size:9px}'
+      +'.cab-c{text-align:center;font-size:10px;width:40%;line-height:1.4}'
+      +'.cab-d{text-align:right;font-size:9px;width:30%;line-height:1.35}'
+      +'table{width:100%;border-collapse:collapse}'
+      +'th{border-bottom:1px solid #444;padding:4px 6px;font-size:9px;text-align:center}'
+      +'td{padding:3px 6px;font-size:8.5px;text-align:center}'
+      +'td.c,th.c{text-align:center}'
+      +'.rodape{position:absolute;left:0;right:0;bottom:0}'
+      +'.ass{border-top:1px solid #999;padding-top:6px}'
+      +'.ass-dados{font-size:8.5px;line-height:1.5;margin-bottom:6px}'
+      +'.ass-caixa{height:22mm;border:1px solid #444;display:flex;align-items:center;justify-content:center}'
+      +'.ass-caixa img{max-height:20mm;max-width:100%}'
+      +'.ass-sem{font-size:10px;text-align:center}'
+      +'.ass-leg{text-align:center;font-size:7.5px;color:#333;margin-top:2px}'
+      +'.gerado{text-align:center;font-size:8px;color:#333;border-top:1px solid #999;margin-top:6px;padding-top:4px}';
+    w.document.open();
+    w.document.write('<!doctype html><html><head><meta charset="utf-8"><title>Romaneio '+escapeHtml(rom.id)+'</title><style>'+css+'</style></head><body>'+paginas.join('')+'<script>window.onload=function(){window.print()}<\/script></body></html>');
+    w.document.close();
   }
 
   function limparImpressaoPaginada(){
@@ -7287,6 +7559,14 @@ $$('[data-ciencia-transporte]',host).forEach(btn=>{
     if(!v) return '—';
     const d=new Date(v);
     return Number.isNaN(d.getTime()) ? String(v) : d.toLocaleString('pt-BR');
+  }
+
+  // V222: "Gerado por" = o responsável ESCOLHIDO na tela de finalizar/assinar o romaneio (gravado em romaneios.gerado_por).
+  // NÃO usa o bipador das NFs. Romaneio sem esse nome gravado (anteriores à V221) mostra "—".
+  function geradoPorRomaneio(rom){
+    // V223: romaneio ainda ABERTO (não finalizado) não tem responsável: mostra "—" (só retira manual guarda o bipador na criação).
+    if(String(rom?.status||'aberto').toLowerCase()==='aberto' && !(rom?.tipo_retira||rom?.tipo==='retira')) return '—';
+    return String(rom?.entregador_nome||rom?.gerado_por_bipador||rom?.bipador_responsavel||rom?.bipador_retira||'').trim() || '—';
   }
 
   function horaCriacaoRomaneio(rom){
@@ -7347,16 +7627,19 @@ $$('[data-ciencia-transporte]',host).forEach(btn=>{
       </table>`;
     }
 
+    // APP CELULAR: sem lista de NFs (só a quantidade e o total de volumes, que já aparecem no resumo).
+    if(window.CE_ASSINATURA_ONLY) tabela='';
+
     // ---- bloco de retirada / assinatura ----
     let sigSection='';
     if(rom.status==='assinado'){
       const assinaturaImg = rom.assinatura
         ? `<img src="${rom.assinatura}" alt="assinatura" onerror="this.style.display='none'">`
-        : `<div style="padding:18px;border:1px dashed var(--border);border-radius:8px;color:var(--muted);">Assinatura registrada sem imagem disponível.</div>`;
+        : `<div style="padding:18px;border:1px dashed var(--border);border-radius:8px;color:var(--muted);">${romSemAssinatura(rom)?'Finalizado sem assinatura.':'Assinatura registrada sem imagem disponível.'}</div>`;
       sigSection = `
         <div class="sig-preview">
           ${assinaturaImg}
-          <div class="sig-meta">Retirada confirmada por <b>${escapeHtml(rom.motorista_nome||rom.assinado_por||'—')}</b>${rom.motorista_cpf ? '<br>CPF: <b>'+escapeHtml(rom.motorista_cpf)+'</b>' : ''}<br>em ${rom.assinado_em ? new Date(rom.assinado_em).toLocaleString('pt-BR') : '—'}</div>
+          <div class="sig-meta">${romSemAssinatura(rom)?textoSemAssinatura(rom):'Retirada confirmada por <b>'+escapeHtml(rom.motorista_nome||rom.assinado_por||'—')+'</b>'}${rom.motorista_cpf ? '<br>CPF: <b>'+escapeHtml(rom.motorista_cpf)+'</b>' : ''}<br>em ${rom.assinado_em ? new Date(rom.assinado_em).toLocaleString('pt-BR') : '—'}</div>
         </div>`;
     }else if(consulta){
       const aguardando = rom.status==='aguardando_assinatura';
@@ -7411,7 +7694,7 @@ $$('[data-ciencia-transporte]',host).forEach(btn=>{
     }
 
     // ---- cabeçalho / metadados ----
-    const podeExcluir = consulta && ehAdmin;
+    const podeExcluir = consulta && (ehAdmin || (itens.length===0 && rom.status!=='assinado'));
     const coletas = Array.isArray(rom.coletas)?rom.coletas:[];
     const statusTxt = {aberto:'ABERTO', aguardando_assinatura:'PENDENTE DE ASSINATURA', assinado:'ASSINADO'}[rom.status] || String(rom.status||'—').toUpperCase();
     const motoristaTxt = rom.motorista_nome || (rom.motorista_informar_no_celular ? 'A informar no celular' : '—');
@@ -7442,7 +7725,7 @@ $$('[data-ciencia-transporte]',host).forEach(btn=>{
           ${rom.status==='assinado' ? '<div class="stamp">CONFIRMADO</div>' : ''}
         </div>
         <div class="manifest-meta">
-          <div><b>Gerado por</b>${escapeHtml(rom.entregador_nome||rom.gerado_por_bipador||rom.bipador_responsavel||'—')}</div>
+          <div><b>Gerado por</b>${escapeHtml(geradoPorRomaneio(rom))}</div>
           <div><b>Hora</b>${escapeHtml(horaCriacaoRomaneio(rom))}</div>
           <div><b>Notas fiscais</b>${itens.length}</div>
           <div><b>Volumes</b>${totalVolumes}</div>
@@ -7456,8 +7739,14 @@ $$('[data-ciencia-transporte]',host).forEach(btn=>{
 
     // ---- ligações (sempre escopadas ao host) ----
     host.querySelector('[data-rom-imprimir]')?.addEventListener('click', async ()=>{
+      // V218: modelo do site principal. A janela é aberta já no clique (senão o navegador bloqueia o pop-up depois dos awaits).
+      let janela=null; try{ janela=window.open('','_blank'); }catch(e){}
       if(String(rom.status||'').toLowerCase()==='assinado' && !rom.assinatura){ try{ await window.ceGarantirAssinatura(rom); }catch(e){} }
       try{ const s=await ceSyncItensRomaneio(rom); if(s.ok&&s.mudou){ ceRecalcContadores(); atualizarRomaneioAberto(); } }catch(e){}
+      if(janela){
+        try{ ceImprimirRomaneioModelo(rom,janela); return; }catch(e){ console.warn('[IMPRIMIR] modelo novo falhou, usando o antigo',e); try{janela.close();}catch(_){} }
+      }
+      // plano B (pop-up bloqueado ou erro): impressão antiga na própria página
       prepararImpressaoPaginada(rom);
       setTimeout(()=>window.print(),50);
     });
@@ -7585,6 +7874,10 @@ $$('[data-ciencia-transporte]',host).forEach(btn=>{
   // uma única vez no navegador pelo prompt automático. Ela fica salva no localStorage.
   const CHAVE_URL_MOTORISTAS = CHAVE_URL_CONFIG_PLANILHA;
   let motoristasPlanilhaCache = [];
+  // V214: só aparece na lista o motorista com MAIS DE 5 registros (romaneios assinados).
+  const MOTORISTA_MIN_REGISTROS = 5;           // aparece quando qtd > 5 (mude aqui se quiser ">= 5": use 4)
+  let motoristasUsoMap = null;                 // cpf(11 dígitos) -> qtd; null = view indisponível (mostra todos)
+  let motoristasOcultos = 0;
   let motoristasPlanilhaCarregando = false;
 
   function obterUrlMotoristas(){
@@ -7644,10 +7937,19 @@ $$('[data-ciencia-transporte]',host).forEach(btn=>{
         cpf:formatarCPF(x.cpf||''),
         transportadora:String(x.transportadora||'').trim()
       })).filter(x=>x.nome && x.cpf);
+      // V214: contagem de registros por CPF (view pequena, 1 linha por motorista). Se falhar, mostra todos.
+      try{
+        const uso=await window.CE_REST('v_motoristas_uso?select=cpf,qtd');
+        motoristasUsoMap={};
+        (Array.isArray(uso)?uso:[]).forEach(u=>{ motoristasUsoMap[String(u.cpf||'').replace(/\D/g,'')]=Number(u.qtd)||0; });
+      }catch(eUso){
+        motoristasUsoMap=null;
+        console.warn('v_motoristas_uso indisponível (rode o bloco 28) — mostrando todos os motoristas',eUso);
+      }
       atualizarSelectMotoristas(rom);
       const daTransportadora=motoristasPorTransportadora(rom).length;
       atualizarStatusMotoristas(daTransportadora
-        ? daTransportadora+' motorista(s) ativo(s) cadastrado(s) para esta transportadora.'
+        ? daTransportadora+' motorista(s) frequente(s) para esta transportadora'+(motoristasOcultos?' ('+motoristasOcultos+' com poucos registros — use “+ Informar outro”).':'.')
         : 'Nenhum motorista ativo cadastrado para esta transportadora. Use “+ Cadastrar novo motorista”.');
     }catch(e){
       console.error('Falha ao carregar config_motoristas',e);
@@ -7767,12 +8069,17 @@ $$('[data-ciencia-transporte]',host).forEach(btn=>{
   function motoristasPorTransportadora(rom){
     const transporteRom=String(rom?.transportadora||rom?.motorista||'').trim();
     const unicos=new Map();
+    const cpfSel=String(rom?.motorista_cpf||'').replace(/\D/g,'');
+    let ocultos=0;
     motoristasPlanilhaCache.forEach(x=>{
       if(!x.nome || !x.cpf || !x.transportadora) return;
       if(!transportadoraMotoristaCombina(x.transportadora, transporteRom)) return;
       const cpfNum=String(x.cpf||'').replace(/\D/g,'');
+      // V214: esconde quem tem poucos registros (mantém o motorista já escolhido neste romaneio)
+      if(motoristasUsoMap && cpfNum!==cpfSel && (motoristasUsoMap[cpfNum]||0) <= MOTORISTA_MIN_REGISTROS){ if(!unicos.has(cpfNum)) ocultos++; return; }
       if(cpfNum && !unicos.has(cpfNum)) unicos.set(cpfNum,{id:x.id,nome:String(x.nome).trim(),cpf:formatarCPF(x.cpf),transportadora:x.transportadora});
     });
+    motoristasOcultos=ocultos;
     return Array.from(unicos.values()).sort((a,b)=>a.nome.localeCompare(b.nome,'pt-BR'));
   }
 
@@ -8659,7 +8966,7 @@ $$('[data-ciencia-transporte]',host).forEach(btn=>{
     };
 
     romaneios.push(rom);
-    await Promise.all([saveRomaneios(),saveCounters()]);
+    await ceSalvarRomaneioNovo(rom);
     selecionarRomaneioBipagem(rom.id);
     showToast('Romaneio '+rom.id+' criado para '+transporte.trim());
   }
@@ -10991,6 +11298,47 @@ async function finalizarRomaneioColeta(){
  $('ce-rg-nao').onclick=()=>fechar(false);
 })();
 </script>
+<style>
+.ce-ml-quem{display:none;margin-top:12px}.ce-ml-quem.show{display:block}
+.ce-ml-quem label{display:block;font-size:12px;font-weight:700;color:#17303f;margin-bottom:6px}
+.ce-ml-quem select{width:100%;padding:10px;border:1px solid #c8d0d5;border-radius:6px;font-size:14px;font-family:inherit}
+.ce-ml-acoes{display:flex;gap:8px;justify-content:flex-end;margin-top:14px}
+.ce-ml-acoes button{padding:9px 16px;border-radius:6px;border:1px solid #c8d0d5;background:#fff;font-weight:700;cursor:pointer;font-family:inherit}
+.ce-ml-acoes button.ok{background:#0877c9;border-color:#0877c9;color:#fff}.ce-ml-acoes button:disabled{opacity:.5;cursor:not-allowed}
+.ce-rg-opt.sel{border-color:#0877c9;background:#f4f9fd}
+</style>
+<div id="ce-ml-overlay" class="ce-div-overlay"><div class="ce-div-modal" style="width:min(560px,94vw)">
+<h3>Mercado Livre — como este romaneio sai?</h3><p>Romaneio <b id="ce-ml-rom">—</b> · <span id="ce-ml-qtd">0</span> NF(s)</p>
+<div class="ce-rg-opts">
+ <button type="button" class="ce-rg-opt sim" id="ce-ml-coleta"><b>Coleta</b><span>O motorista do Mercado Livre retira. Segue o fluxo normal, com assinatura.</span></button>
+ <button type="button" class="ce-rg-opt" id="ce-ml-agencia"><b>Envio na agência</b><span>Alguém da equipe leva. Sem assinatura: só finaliza a coleta.</span></button>
+</div>
+<div class="ce-ml-quem" id="ce-ml-quem"><label for="ce-ml-quem-sel">Quem está levando?</label>
+ <select id="ce-ml-quem-sel"><option value="">Selecione</option></select></div>
+<div class="ce-ml-acoes"><button type="button" id="ce-ml-cancelar">Cancelar</button><button type="button" class="ok" id="ce-ml-ok" style="display:none" disabled>Finalizar envio na agência</button></div>
+</div></div>
+<script>
+(function(){
+ const $=id=>document.getElementById(id); let resolver=null;
+ // Quem pode levar na agência (edite aqui para incluir/remover pessoas)
+ const CE_LEVAM_AGENCIA=['Andrey','Nathiele','Cassio'];
+ function fechar(v){const r=resolver;resolver=null;$('ce-ml-overlay').classList.remove('show');if(r)r(v)}
+ window.ceEscolherSaidaMercadoLivre=function(romId,qtd){
+  if(resolver) return Promise.resolve(null);
+  $('ce-ml-rom').textContent=romId||'—'; $('ce-ml-qtd').textContent=qtd||0;
+  $('ce-ml-quem-sel').innerHTML='<option value="">Selecione</option>'+CE_LEVAM_AGENCIA.map(n=>'<option value="'+n+'">'+n+'</option>').join('');
+  $('ce-ml-quem').classList.remove('show'); $('ce-ml-ok').style.display='none'; $('ce-ml-ok').disabled=true;
+  $('ce-ml-agencia').classList.remove('sel');
+  $('ce-ml-overlay').classList.add('show');
+  return new Promise(r=>resolver=r);
+ };
+ $('ce-ml-coleta').onclick=()=>fechar({tipo:'coleta'});
+ $('ce-ml-agencia').onclick=()=>{ $('ce-ml-agencia').classList.add('sel'); $('ce-ml-quem').classList.add('show'); $('ce-ml-ok').style.display=''; $('ce-ml-quem-sel').focus(); };
+ $('ce-ml-quem-sel').onchange=()=>{ $('ce-ml-ok').disabled=!$('ce-ml-quem-sel').value; };
+ $('ce-ml-ok').onclick=()=>{ const q=$('ce-ml-quem-sel').value; if(q) fechar({tipo:'agencia',quem:q}); };
+ $('ce-ml-cancelar').onclick=()=>fechar(null);
+})();
+</script>
 <div id="ce-reenvio-overlay" class="ce-div-overlay"><div class="ce-div-modal" style="width:min(560px,92vw)">
 <h3>⚠ Divergência — chave NF-e já utilizada</h3>
 <p>Esta chave já aparece em uma postagem. Pode ser um reenvio legítimo.</p>
@@ -11296,7 +11644,7 @@ async function finalizarRomaneioColeta(){
 .ce-hp-table td.ce-hp-obs{max-width:320px;overflow:hidden;text-overflow:ellipsis}
 .ce-hp-box{height:calc(100vh - 220px);overflow:auto;background:#fff;border:1px solid #cbd4d8}.ce-hp-table{width:100%;border-collapse:collapse;white-space:nowrap;font-size:9px}
 .ce-hp-table th{position:sticky;top:0;z-index:2;background:#dfe4e6;border:1px solid #c5cdd1;padding:6px 7px;text-align:left;color:#314654;font-size:8px}.ce-hp-table td{border-bottom:1px solid #e0e4e5;padding:5px 7px;color:#172b38}.ce-hp-table tbody tr:nth-child(even){background:#f3f4f4}
-.ce-hp-dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:5px}.ce-hp-verde{background:#28b779}.ce-hp-amarelo{background:#e9b62f}.ce-hp-vermelho{background:#e94b4b}.ce-hp-cancelado{background:#6b7280}.ce-hp-canc_cnt{background:#2563eb}.ce-hp-canc_bft{background:#7c3aed}.ce-hp-canc_ag{background:#ea580c}.ce-hp-status{font-weight:800}
+.ce-hp-dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:5px}.ce-hp-verde{background:#28b779}.ce-hp-amarelo{background:#e9b62f}.ce-hp-vermelho{background:#e94b4b}.ce-hp-cancelado{background:#6b7280}.ce-hp-correcao_nf{background:#0d9488}.ce-hp-canc_cnt{background:#2563eb}.ce-hp-canc_bft{background:#7c3aed}.ce-hp-canc_ag{background:#ea580c}.ce-hp-status{font-weight:800}
 .ce-hp-legenda{display:flex;gap:18px;padding:7px 2px;font-size:9px;color:#61727d}.ce-hp-vazio{text-align:center!important;padding:45px!important;color:#71828d}
 </style>
 <script>
@@ -11417,6 +11765,135 @@ async function finalizarRomaneioColeta(){
      });
    }catch(e){console.warn('[RETIRADAS]',e);retiradasMap=new Map();}
  }
+ // V210: as postagens lidas direto do banco só trazem o UUID do romaneio. Resolve o código (RM-...) e o status,
+ // primeiro pelos romaneios já carregados na memória e, se faltar, buscando só os que faltam (colunas leves, sem assinatura).
+ // V211: executa as consultas em lote com até N ao mesmo tempo (mantém a ordem dos resultados por índice)
+ async function lotesParalelos(n,fn,simult=5){
+   let prox=0;
+   const worker=async()=>{while(prox<n){const i=prox++;await fn(i);}};
+   await Promise.all(Array.from({length:Math.min(simult,n)},worker));
+ }
+ let romaneiosHistoricoDiretos=new Map();
+
+ // ═══ V212 — Histórico pela base compartilhada (view v_postagens_painel, a mesma do site) ═══
+ // Cole aqui a URL /exec do Apps Script do site (a mesma de CACHE_COMPARTILHADO_URL do site) para as listas sem texto
+ // digitado usarem a cópia compartilhada de 5 min. Vazio ('') = consulta direto o Supabase (continua uma só consulta).
+ const CE_CACHE_COMPARTILHADO_URL='';
+ const PAINEL_COLUNAS='linha_id,nf,filial,pedido,cliente_codigo,cliente_nome,chave_nfe,rastreios,transportadora,transportadora_canon,data_faturamento,data_limite,postado_em,bipador,embalador,volume,romaneio,romaneio_status,coleta_em,retirada_em,tem_postagem,situacao,status_texto';
+ let modoPainel=false;
+ let situacaoPainel=new Map();   // 'filial|NF9' (e '*|NF9') -> linha da view
+ // timestamptz::text do Postgres ('2026-11-03 13:15:00+00') -> ISO ('2026-11-03T13:15:00+00:00')
+ const isoPg=v=>{const t=String(v??'').trim();if(!t)return '';const m=t.match(/^(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}:\d{2}(?:\.\d+)?)([+-]\d{2}(?::?\d{2})?)?$/);if(!m)return t;let tz=m[3]||'';if(/^[+-]\d{2}$/.test(tz))tz+=':00';return m[1]+'T'+m[2]+tz;};
+ function caminhoPainel(){
+   const q=['select='+PAINEL_COLUNAS];
+   const fs=$('ce-hp-status')?.value||'', ff=$('ce-hp-filial')?.value||'', ft=($('ce-hp-transp')?.value||'').trim();
+   const fr=($('ce-hp-rom')?.value||'').trim().replace(/[,*()%]/g,''), fb=($('ce-hp-busca')?.value||'').trim().toLowerCase().replace(/[,*()%]/g,'');
+   if(fs)q.push('situacao=eq.'+encodeURIComponent(fs));
+   if(ff)q.push('filial=eq.'+encodeURIComponent(ff));
+   if(ft)q.push('transportadora_canon=eq.'+encodeURIComponent(ft));
+   if(fr)q.push('romaneio=ilike.'+encodeURIComponent('*'+fr+'*'));
+   if(fb)q.push('busca=ilike.'+encodeURIComponent('*'+fb+'*'));
+   q.push('order=ordem.desc,nf.desc,linha_id.asc','limit='+(HP_TAM+1),'offset='+(hpPagina*HP_TAM));
+   return 'v_postagens_painel?'+q.join('&');
+ }
+ async function lerPainel(caminho,forcar){
+   // lista sem texto digitado e sem clicar em "Atualizar": cópia compartilhada de 5 min (se configurada)
+   if(CE_CACHE_COMPARTILHADO_URL&&!forcar&&!/[?&](busca|romaneio)=/.test(caminho)){
+     try{
+       const sep=CE_CACHE_COMPARTILHADO_URL.includes('?')?'&':'?';
+       const r=await fetch(CE_CACHE_COMPARTILHADO_URL+sep+'action=postagens&q='+encodeURIComponent(caminho));
+       if(r.ok){const j=await r.json();if(j&&j.ok&&Array.isArray(j.dados))return j.dados;}
+     }catch(e){console.warn('[HISTÓRICO] cópia compartilhada indisponível; consultando o Supabase',e);}
+   }
+   const ctl=typeof AbortController!=='undefined'?new AbortController():null;
+   const timer=ctl?setTimeout(()=>ctl.abort(),45000):null;
+   try{
+     const r=await fetch('https://njvcostescybgwbnipec.supabase.co/rest/v1/'+caminho,{headers:{apikey:SBKEY,Authorization:'Bearer '+SBKEY},cache:'no-store',signal:ctl?ctl.signal:undefined});
+     if(!r.ok)throw new Error('HTTP '+r.status);
+     return await r.json();
+   }finally{if(timer)clearTimeout(timer);}
+ }
+ // Converte as linhas da view nas estruturas que a tabela já usa (dados, postagens diretas, rastreios, retiradas).
+ function aplicarLinhasPainel(rows,temProxima){
+   postagensHistoricoDiretas=new Map();rastreiosPorNF=new Map();retiradasMap=new Map();situacaoPainel=new Map();romaneiosHistoricoDiretos=new Map();
+   hpTemProxima=!!temProxima;
+   dados=(rows||[]).map(v=>{
+     const nf9=String(v.nf||'').replace(/\D/g,'').padStart(9,'0');
+     const fil=String(v.filial||'').trim();
+     const fat=isoPg(v.data_faturamento);
+     const mh=fat.match(/[T ](\d{2}):(\d{2})(?::(\d{2}))?/);
+     const rast=Array.isArray(v.rastreios)?v.rastreios.filter(Boolean):[];
+     situacaoPainel.set(fil+'|'+nf9,v);situacaoPainel.set('*|'+nf9,v);
+     if(rast.length)rastreiosPorNF.set(norm(nf9),rast);
+     if(v.retirada_em)retiradasMap.set(norm(nf9),{id:'',nf:nf9,retirado_em:v.retirada_em});
+     if(v.tem_postagem){
+       const sPost={id:'v:'+v.linha_id,romaneio_id:'',filial:fil,nf:nf9,chave_nfe:v.chave_nfe||'',rastreio:rast[0]||'',pedido:v.pedido||'',cliente_nome:v.cliente_nome||'',
+         transporte_original:v.transportadora||'',volume:v.volume||'',bipador:v.bipador||'',embalador:v.embalador||'',status:'',
+         bipada_em:isoPg(v.postado_em),criado_em:isoPg(v.postado_em),coleta_em:v.coleta_em||null,
+         _rom:{id:String(v.romaneio||''),status:String(v.romaneio_status||'')}};
+       postagensHistoricoDiretas.set(fil+'|'+nf9,sPost);postagensHistoricoDiretas.set('*|'+nf9,sPost);
+     }
+     return {
+       Filial:fil,NF:nf9,Pedido:v.pedido||'',Cliente:v.cliente_codigo||'',
+       cliente_nome:v.cliente_nome||'',NomeCliente:v.cliente_nome||'',nome_cliente:v.cliente_nome||'',
+       Transportadora:v.transportadora||'',DataSaidaEntrada:fat,DataEmissao:fat,data_emissao:fat,DataAutorizacaoSefaz:'',
+       ChaveNFe:v.chave_nfe||'',
+       HoraAutorizacao:(()=>{try{const d=new Date(fat);if(fat&&/^\d{4}-\d{2}-\d{2}T/.test(fat)&&!isNaN(d))return d.toLocaleTimeString('pt-BR',{timeZone:'America/Sao_Paulo',hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false});}catch(e){}return mh?`${mh[1]}:${mh[2]}${mh[3]?':'+mh[3]:''}`:'';})(),
+       DataLimite:v.data_limite||'',Volume:v.volume??''
+     };
+   });
+   modoPainel=true;
+ }
+ // Retorna true se carregou pela view; false = usa o método antigo (várias consultas).
+ async function carregarPeloPainel(forcar){
+   const caminho=caminhoPainel();
+   const cacheKey='historico_painel_v1:'+caminho;
+   try{
+     const cache=forcar?null:await cacheGet(cacheKey);
+     if(cache?.rows?.length){
+       aplicarLinhasPainel(cache.rows,cache.temProxima);render();
+       const st=$('ce-hp-cache');if(st)st.textContent=`Cache ${horaCache(cache.ts)} · atualizando...`;
+     }
+     let rows=await lerPainel(caminho,forcar);
+     if(!Array.isArray(rows))throw new Error('resposta inválida');
+     const temProx=rows.length>HP_TAM;if(temProx)rows=rows.slice(0,HP_TAM);
+     aplicarLinhasPainel(rows,temProx);
+     cacheSet(cacheKey,{ts:Date.now(),rows,temProxima:temProx});
+     const st=$('ce-hp-cache');if(st)st.textContent=`Atualizado ${horaCache(Date.now())}`;
+     render();hpCarregado=true;
+     return true;
+   }catch(e){
+     console.warn('[HISTÓRICO PAINEL] usando o método antigo',e);
+     modoPainel=false;situacaoPainel=new Map();
+     return false;
+   }
+ }
+ async function carregarRomaneiosHistoricoDireto(){
+   try{
+     const mem=new Set(roms().flatMap(r=>[String(r.id||''),String(r.uuid||'')]).filter(Boolean));
+     const faltam=[...new Set([...postagensHistoricoDiretas.values()].map(p=>String(p.romaneio_id||'')).filter(id=>id&&!mem.has(id)&&!romaneiosHistoricoDiretos.has(id)))];
+     await lotesParalelos(Math.ceil(faltam.length/50),async idx=>{
+       const lote=faltam.slice(idx*50,idx*50+50);
+       const q=new URLSearchParams();
+       q.set('select','id,codigo,status,assinado_em,motorista_nome');
+       q.set('id','in.('+lote.map(x=>'"'+x.replace(/"/g,'')+'"').join(',')+')');
+       q.set('limit','200');
+       const r=await fetch('https://njvcostescybgwbnipec.supabase.co/rest/v1/romaneios?'+q.toString(),{headers:{apikey:SBKEY,Authorization:'Bearer '+SBKEY},cache:'no-store'});
+       if(!r.ok)return;
+       for(const x of (await r.json())||[]){
+         romaneiosHistoricoDiretos.set(String(x.id),{id:String(x.codigo||''),uuid:x.id,status:x.status,assinado_em:x.assinado_em,motorista_nome:x.motorista_nome});
+       }
+     });
+   }catch(e){console.warn('[HISTÓRICO ROMANEIOS]',e);}
+ }
+ function romDe(s){
+   const r0=s?._rom;
+   if(r0&&r0.id)return r0;
+   const rid=String(s?.romaneio_id||'');
+   if(!rid)return r0||{};
+   const m=roms().find(r=>String(r.uuid||'')===rid||String(r.id||'')===rid);
+   return m||romaneiosHistoricoDiretos.get(rid)||r0||{};
+ }
  async function carregarPostagensHistoricoDireto(registros=[]){
    postagensHistoricoDiretas=new Map();
    const itens=(registros||[]).map(api=>({
@@ -11426,8 +11903,9 @@ async function finalizarRomaneioColeta(){
    const nfs=[...new Set(itens.map(x=>x.nf))];
    if(!nfs.length)return;
    try{
-     for(let i=0;i<nfs.length;i+=100){
-       const lote=nfs.slice(i,i+100);
+     const respPost=new Array(Math.ceil(nfs.length/100));
+     await lotesParalelos(respPost.length,async idx=>{
+       const lote=nfs.slice(idx*100,idx*100+100);
        const q=new URLSearchParams();
        q.set('select','id,romaneio_id,empresa,filial,nf,chave_nfe,rastreio,pedido,cliente_nome,transporte_original,transporte_romaneio,volume,bipador,embalador,status,divergencia,bipada_em,criado_em,coleta_em');
        q.set('nf','in.('+lote.map(x=>'"'+x.replace(/"/g,'')+'"').join(',')+')');
@@ -11436,7 +11914,9 @@ async function finalizarRomaneioColeta(){
          headers:{apikey:SBKEY,Authorization:'Bearer '+SBKEY},cache:'no-store'
        });
        if(!r.ok)throw new Error('HTTP '+r.status+' ao consultar postagens');
-       const a=await r.json();
+       respPost[idx]=await r.json();
+     });
+     for(const a of respPost){
        for(const p of a||[]){
          const nf=String(p.nf||'').replace(/\D/g,'').padStart(9,'0');
          const fil=String(p.filial||'').trim();
@@ -11459,22 +11939,26 @@ async function finalizarRomaneioColeta(){
    }catch(e){
      console.warn('[HISTÓRICO POSTAGENS DIRETO]',e);
    }
+   await carregarRomaneiosHistoricoDireto();
  }
  async function carregarRastreiosPostagens(nfs=[]){
    rastreiosPorNF=new Map();
    const lista=[...new Set((nfs||[]).map(x=>String(x||'').trim()).filter(Boolean))];
    if(!lista.length)return;
    try{
-     for(let i=0;i<lista.length;i+=100){
-       const lote=lista.slice(i,i+100);
+     const respRast=new Array(Math.ceil(lista.length/100));
+     await lotesParalelos(respRast.length,async idx=>{
+       const lote=lista.slice(idx*100,idx*100+100);
        const q=new URLSearchParams();
        q.set('select','nf,rastreio');
        q.set('nf','in.('+lote.map(x=>'"'+x.replace(/"/g,'')+'"').join(',')+')');
        q.set('rastreio','not.is.null');
        q.set('limit','5000');
        const r=await fetch('https://njvcostescybgwbnipec.supabase.co/rest/v1/postagens?'+q.toString(),{headers:{apikey:SBKEY,Authorization:'Bearer '+SBKEY},cache:'no-store'});
-       if(!r.ok)continue;
-       const a=await r.json(), canon=v=>String(v||'').toUpperCase().replace(/[^A-Z0-9]/g,'');
+       respRast[idx]=r.ok?await r.json():[];
+     });
+     const canon=v=>String(v||'').toUpperCase().replace(/[^A-Z0-9]/g,'');
+     for(const a of respRast){
        for(const x of a||[]){
          const k=norm(x.nf), rast=String(x.rastreio||'').trim();
          if(!k||!rast)continue;
@@ -11492,7 +11976,27 @@ async function finalizarRomaneioColeta(){
    if(direto&&!a.some(v=>canon(v)===canon(direto)))a.push(direto);
    return a;
  }
+ // V225: "Correção de NF" (observação do Via Leitor) vira status no Histórico, a menos que a NF já tenha sido expedida/cancelada.
  function status(s,nf,fil){
+   const r=statusBase(s,nf,fil);
+   try{if((r[0]==='verde'||r[0]==='amarelo')&&window.CE_OBS?.ehCorrecao?.(fil,nf))return ['correcao_nf','Correção de NF'];}catch(e){}
+   return r;
+ }
+ function statusBase(s,nf,fil){
+   if(modoPainel){
+     const sp=situacaoPainel.get(String(fil||'').trim()+'|'+norm(nf))||situacaoPainel.get('*|'+norm(nf));
+     if(sp){
+       switch(sp.situacao){
+         case 'cancelado':return ['cancelado','Cancelado'];
+         case 'canc_bft':return ['canc_bft','Aguardando Pagto BFT'];
+         case 'canc_ag':return ['canc_ag','Aguardando Cancelamento'];
+         case 'canc_cnt':return ['canc_cnt','Aguardando CNT'];
+         case 'verde':return ['verde','Aguardando postagem'];
+         case 'amarelo':return ['amarelo','Postado — aguardando coleta'];
+         default:return ['vermelho',sp.retirada_em?'Retirado':'Expedido / coletado'];
+       }
+     }
+   }
    if(fil){
      const cs=canceladosSet.get(String(fil).trim()+'|'+String(nf||'').replace(/\D/g,'').replace(/^0+/,''));
      if(cs==='Cancelado')return ['cancelado','Cancelado'];
@@ -11530,7 +12034,7 @@ async function finalizarRomaneioColeta(){
      return {api,s:direto||sm.get(nf)};
    });
    const vistos=new Set(rows.map(x=>norm(NF(x.api))));
-   sv.forEach(s=>{const n=String(s.nf||'').replace(/\D/g,'');if(n && !vistos.has(norm(n)))rows.push({api:{},s})});
+   if(!modoPainel)sv.forEach(s=>{const n=String(s.nf||'').replace(/\D/g,'');if(n && !vistos.has(norm(n)))rows.push({api:{},s})});
    // Transportadora agora é um filtro de seleção. Mantém as opções padrão da operação
    // e acrescenta automaticamente qualquer transportadora encontrada nos dados carregados.
    const selTransp=$('ce-hp-transp');
@@ -11557,7 +12061,7 @@ async function finalizarRomaneioColeta(){
      const f=FIL(api)||filialValida(s?.filial)||filialValida(s?._rom?.filial)||'';
      const st=status(s,NF(api)||s?.nf||'',f);
      const tr=TRA(api)||s?.transporte||s?._rom?.transportadora||s?._rom?.motorista||'';
-     const rom=s?._rom?.id||s?.romaneio_id||'';
+     const rom=romDe(s)?.id||s?.romaneio_id||'';
      const nf=NF(api)||s?.nf||'';
      const ped=PED(api)||s?.pedido||'';
      const cli=CLI(api)||s?.cliente_codigo||s?.cod_cliente||s?.codigo_cliente||s?.cliente||'';
@@ -11573,7 +12077,7 @@ async function finalizarRomaneioColeta(){
    });
    $('ce-hp-total').textContent=rows.length+' registro(s)';
    $('ce-hp-body').innerHTML=rows.length?rows.map(({api,s})=>{
-     const r=s?._rom||{}, f=FIL(api)||filialValida(s?.filial)||filialValida(r.filial)||'', st=status(s,NF(api)||s?.nf||'',f), tr=TRA(api)||s?.transporte||r.transportadora||r.motorista||'';
+     const r=romDe(s), f=FIL(api)||filialValida(s?.filial)||filialValida(r.filial)||'', st=status(s,NF(api)||s?.nf||'',f), tr=TRA(api)||s?.transporte||r.transportadora||r.motorista||'';
      return `<tr><td><span class="ce-hp-dot ce-hp-${st[0]}"></span><span class="ce-hp-status">${st[1]}</span></td>
      <td>${esc(f||'—')}</td><td><b>${esc((()=>{const v=String(NF(api)||s?.nf||'').replace(/\D/g,'');return v?v.padStart(9,'0'):'—';})())}</b></td><td>${esc(PED(api)||s?.pedido||'—')}</td>
      <td>${esc(CLI(api)||s?.cliente_codigo||s?.cod_cliente||s?.codigo_cliente||s?.cliente||'—')}</td><td class="ce-post-cliente" title="${esc(NCLI(api)||s?.cliente_nome||s?.nome_cliente||r.cliente_nome||r.cliente||'')}">${esc(NCLI(api)||s?.cliente_nome||s?.nome_cliente||r.cliente_nome||r.cliente||'—')}</td><td>${esc(CHA(api)||s?.chave||s?.chave_nfe||'—')}</td>${(()=>{
@@ -11600,13 +12104,14 @@ async function finalizarRomaneioColeta(){
        const cliAtual=NCLI(api)||s?.cliente_nome||s?.nome_cliente||'';
        const ehRetira=/RETIRA/i.test(String(tr||''));
        const ret=retiradasMap.get(norm(nfAtual));
-       if(ehRetira){
-         if(ret)return `<button type="button" class="ce-ret-btn ver" data-ret-id="${esc(ret.id)}" data-ret-nf="${esc(nfAtual)}">Ver retirada</button>`;
-         return '—';
-       }
-       return r.id?((String(r.status||'').toLowerCase()==='assinado'||!!r.assinado_em)?`<button type="button" class="ce-hp-rom-link" data-rom="${esc(r.id)}">${esc(r.id)}</button>`:`<b>${esc(r.id)}</b>`):'—';
+       // V210: RETIRA mostra o romaneio (quando houver) e o botão "Ver retirada" (quando houver registro de retirada).
+       const romAssinado=(String(r.status||'').toLowerCase()==='assinado'||!!r.assinado_em);
+       const romHtml=r.id?(romAssinado?`<button type="button" class="ce-hp-rom-link" data-rom="${esc(r.id)}">${esc(r.id)}</button>`:`<b>${esc(r.id)}</b>`):'';
+       const retHtml=ret?`<button type="button" class="ce-ret-btn ver" data-ret-id="${esc(ret.id)}" data-ret-nf="${esc(nfAtual)}">Ver retirada</button>`:'';
+       if(ehRetira)return [romHtml,retHtml].filter(Boolean).join(' ')||'—';
+       return romHtml||'—';
      })()}</td>
-     <td>${esc(dataHoraBR(r.coleta_em||r.finalizado_em||s?.coleta_em||'—'))}</td>
+     <td>${esc(dataHoraBR(r.coleta_em||r.finalizado_em||s?.coleta_em||(/RETIRA/i.test(String(tr||''))?(retiradasMap.get(norm(NF(api)||s?.nf||''))?.retirado_em||((String(r.status||'').toLowerCase()==='assinado'||!!r.assinado_em)?r.assinado_em:'')||''):'')||''))}</td>
      <td class="ce-hp-obs" title="${esc(obsDaLinha(api,s))}">${esc(obsDaLinha(api,s)||'—')}</td></tr>`;
    }).join(''):'<tr><td colspan="21" class="ce-hp-vazio">Nenhum registro encontrado.</td></tr>';
    let pg=$('ce-hp-pager');
@@ -11621,6 +12126,9 @@ async function finalizarRomaneioColeta(){
    if(window.CE_ASSINATURA_ONLY) return;   // app Assinatura: não carrega o Histórico
    if(hpCarregando && !forcar) return hpCarregando;
    hpCarregando=(async()=>{
+   // V212: primeiro tenta a base compartilhada (uma consulta); só cai no método antigo se ela falhar.
+   if(await carregarPeloPainel(forcar))return;
+   modoPainel=false;situacaoPainel=new Map();
    // Recarrega postagens do Supabase antes de montar o status do histórico.
    // Evita usar a cópia em memória anterior à importação da Planilha Antiga.
    try{
@@ -11638,7 +12146,7 @@ async function finalizarRomaneioColeta(){
    ].join('|');
    const cacheKey='historico_geral_v39:'+assinaturaConsulta;
    const cache=await cacheGet(cacheKey);
-   if(cache?.dados?.length){dados=cache.dados;hpTemProxima=!!cache.temProxima;await carregarPostagensHistoricoDireto(dados);await carregarRastreiosPostagens(dados.map(NF));render();const st=$('ce-hp-cache');if(st)st.textContent=`Cache ${horaCache(cache.ts)} · atualizando...`;}
+   if(cache?.dados?.length){dados=cache.dados;hpTemProxima=!!cache.temProxima;await Promise.all([carregarPostagensHistoricoDireto(dados),carregarRastreiosPostagens(dados.map(NF))]);render();const st=$('ce-hp-cache');if(st)st.textContent=`Cache ${horaCache(cache.ts)} · atualizando...`;}
    try{
      const qs=new URLSearchParams();
      qs.set('select','filial,nf,pedido,cliente_codigo,cliente_nome,transportadora,data_emissao,data_saida_entrada,data_autorizacao,chave_nfe,data_limite,volume');
@@ -11742,16 +12250,18 @@ async function finalizarRomaneioColeta(){
        // V189m: com filtro de romaneio, completa primeiro as NFs DESSE romaneio (antes entrava só o que coubesse nas 500 primeiras da base toda)
        const fonteSalvos=rom?salvos().filter(x=>String(x.romaneio_id||x._rom?.id||'').toLowerCase().includes(rom.toLowerCase())):salvos();
        const faltantes=[...new Set(fonteSalvos.flatMap(x=>{const n=String(x.nf||'').replace(/\D/g,'');return n&&!presentes.has(norm(n))?[n,n.replace(/^0+/,''),n.padStart(9,'0')]:[]}))].slice(0,1500);
-       for(let i=0;i<faltantes.length;i+=100){
-         const lote=faltantes.slice(i,i+100);
-         if(!lote.length)continue;
+       const respNF=new Array(Math.ceil(faltantes.length/100));
+       await lotesParalelos(respNF.length,async idx=>{
+         const lote=faltantes.slice(idx*100,idx*100+100);
+         if(!lote.length)return;
          const qq=new URLSearchParams();
          qq.set('select','filial,nf,pedido,cliente_codigo,cliente_nome,transportadora,data_emissao,data_saida_entrada,data_autorizacao,chave_nfe,data_limite,volume');
          qq.set('nf','in.('+lote.map(x=>'"'+x.replace(/"/g,'')+'"').join(',')+')');
          qq.set('limit','500');
          const er=await fetch(API+'?'+qq.toString(),{headers:{apikey:SBKEY,Authorization:'Bearer '+SBKEY},cache:'no-store'});
-         if(er.ok){const ex=await er.json();for(const x of ex||[]){if(!presentes.has(norm(x.nf))){todos.push(x);presentes.add(norm(x.nf));}}}
-       }
+         respNF[idx]=er.ok?await er.json():[];
+       });
+       for(const ex of respNF){for(const x of ex||[]){if(!presentes.has(norm(x.nf))){todos.push(x);presentes.add(norm(x.nf));}}}
      }catch(e){console.warn('[HISTÓRICO COMPLEMENTO XMLS]',e);}
      // V189m: a CHAVE NF-e é a identidade. Postagens cuja NF não casou com o XML (formato do número, filial gravada errada)
      // são completadas pela chave: filial, cliente, pedido, transportadora e datas passam a vir do XML.
@@ -11760,15 +12270,17 @@ async function finalizarRomaneioColeta(){
        const nfPres=new Set(todos.map(x=>norm(x.nf)));
        const fonte=rom?salvos().filter(x=>String(x.romaneio_id||x._rom?.id||'').toLowerCase().includes(rom.toLowerCase())):salvos();
        const faltChaves=[...new Set(fonte.map(x=>String(x.chave||x.chave_nfe||'').replace(/\D/g,'')).filter(c=>c.length===44&&!chPres.has(c)))].slice(0,800);
-       for(let i=0;i<faltChaves.length;i+=40){
-         const lote=faltChaves.slice(i,i+40);
+       const respCh=new Array(Math.ceil(faltChaves.length/40));
+       await lotesParalelos(respCh.length,async idx=>{
+         const lote=faltChaves.slice(idx*40,idx*40+40);
          const qc=new URLSearchParams();
          qc.set('select','filial,nf,pedido,cliente_codigo,cliente_nome,transportadora,data_emissao,data_saida_entrada,data_autorizacao,chave_nfe,data_limite,volume');
          qc.set('chave_nfe','in.('+lote.map(c=>'"'+c+'"').join(',')+')');
          qc.set('limit','500');
          const cr=await fetch(API+'?'+qc.toString(),{headers:{apikey:SBKEY,Authorization:'Bearer '+SBKEY},cache:'no-store'});
-         if(cr.ok){for(const x of await cr.json()||[]){const c=String(x.chave_nfe||'').replace(/\D/g,'');if(c&&!chPres.has(c)){todos.push(x);chPres.add(c);}}}
-       }
+         respCh[idx]=cr.ok?await cr.json():[];
+       });
+       for(const lt of respCh){for(const x of lt||[]){const c=String(x.chave_nfe||'').replace(/\D/g,'');if(c&&!chPres.has(c)){todos.push(x);chPres.add(c);}}}
      }catch(e){console.warn('[HISTÓRICO COMPLEMENTO POR CHAVE]',e);}
      // V122: normaliza/enriquece cada linha diretamente com XMLS.
      // A chave NF-e é a identidade principal; NF+filial é o fallback.
@@ -11806,8 +12318,7 @@ async function finalizarRomaneioColeta(){
      });
      // V177: consulta a tabela postagens diretamente para definir o status.
      // Não depende da memória operacional nem da existência de romaneio.
-     await carregarPostagensHistoricoDireto(dados);
-     await carregarRastreiosPostagens(dados.map(NF));
+     await Promise.all([carregarPostagensHistoricoDireto(dados),carregarRastreiosPostagens(dados.map(NF))]);
      await cacheSet(cacheKey,{ts:Date.now(),dados,temProxima:hpTemProxima});
      const st=$('ce-hp-cache');if(st)st.textContent=`Atualizado ${horaCache(Date.now())}`;
    }catch(e){
@@ -11946,7 +12457,13 @@ async function finalizarRomaneioColeta(){
        if(lote.length<1000)break;
      }
      const posts=brutas.filter(p=>relISO(relPartesSP(p.coleta_em))===dataSelecionada);
-     if(!posts.length){alert('Nenhuma coleta encontrada para '+dataBr+'.');return;}
+     // V210: retiradas (RETIRA) do dia — entram no relatório mesmo se a postagem ainda não tiver coleta_em.
+     let retsDia=[];
+     try{
+       const rb=await relRest('retiradas?select=id,nf,pedido,filial,cliente_nome,retirado_em&retirado_em=gte.'+encodeURIComponent(lo)+'&retirado_em=lt.'+encodeURIComponent(hi)+'&order=retirado_em.asc&limit=1000');
+       retsDia=(Array.isArray(rb)?rb:[]).filter(x=>x&&x.retirado_em&&relISO(relPartesSP(x.retirado_em))===dataSelecionada);
+     }catch(e){console.warn('[RELATÓRIO] retiradas indisponíveis',e);}
+     if(!posts.length&&!retsDia.length){alert('Nenhuma coleta encontrada para '+dataBr+'.');return;}
 
      // 2) xmls: chave NF-e primeiro; NF (+filial) como alternativa.
      const SEL='filial,nf,pedido,cliente_codigo,cliente_nome,transportadora,chave_nfe,volume,data_emissao,data_saida_entrada,data_limite';
@@ -12026,6 +12543,30 @@ async function finalizarRomaneioColeta(){
          r.vols
        ];
      });
+     // V210: acrescenta as retiradas do dia que ainda não estão no relatório (NF já incluída = não duplica)
+     {
+       const jaNF=new Set([...porNF.values()].map(r=>relSemZero(r.nf)+'|'+(r.filial||'')));
+       const jaNFsoNumero=new Set([...porNF.values()].map(r=>relSemZero(r.nf)));
+       retsDia.forEach(x=>{
+         const nf=relSemZero(x.nf);
+         if(!nf)return;
+         const fil=relFilialOk(x.filial)?String(x.filial).trim():'';
+         if(fil?jaNF.has(nf+'|'+fil):jaNFsoNumero.has(nf))return;
+         jaNF.add(nf+'|'+fil);jaNFsoNumero.add(nf);
+         const nfNum=Number(nf);
+         linhas.push([
+           relDataSP(x.retirado_em),
+           isFinite(nfNum)&&nfNum>0?nfNum:'',
+           '',
+           relHoraSP(x.retirado_em),
+           '',
+           'RETIRA',
+           empresaDe(fil,{}),
+           fil,
+           1
+         ]);
+       });
+     }
 
      // 4) arquivo .xlsx e download
      const blob=relXlsx(cab,linhas,new Set([1,8]),[13,14,22,19,20,22,14,16,9]);
@@ -12051,7 +12592,7 @@ async function finalizarRomaneioColeta(){
    <div class="ce-hp-campo"><label>PESQUISAR</label><input id="ce-hp-busca" placeholder="NF, pedido, cliente, chave..."></div>
    <button id="ce-hp-atualizar" class="ce-hp-atualizar">Atualizar</button><div class="ce-hp-rel-wrap"><input type="date" id="ce-rel-data" class="ce-hp-rel-data" title="Data da coleta"><button id="ce-hp-relatorio" class="ce-hp-relatorio" type="button">Gerar relatório</button></div></div>
    <div class="ce-hp-box"><table class="ce-hp-table"><thead><tr><th>STATUS</th><th>FILIAL</th><th>NF</th><th>PEDIDO</th><th>CÓD. CLIENTE</th><th>CLIENTE</th><th>CHAVE NF-e</th><th>RASTREIO 1</th><th>RASTREIO 2</th><th>RASTREIO 3</th><th>TRANSPORTADORA</th><th>DATA FAT.</th><th>HORA FAT.</th><th>DATA LIMITE</th><th>DATA POSTAGEM</th><th>HORA</th><th>BIPADOR</th><th>EMBALADOR</th><th>VOLUME</th><th>ROMANEIO / RETIRADA</th><th>COLETA</th><th>OBSERVAÇÃO</th></tr></thead><tbody id="ce-hp-body"></tbody></table></div>
-   <div class="ce-hp-legenda"><span><i class="ce-hp-dot ce-hp-verde"></i>Aguardando postagem</span><span><i class="ce-hp-dot ce-hp-amarelo"></i>Postado — aguardando coleta</span><span><i class="ce-hp-dot ce-hp-vermelho"></i>Expedido / coletado</span><span><i class="ce-hp-dot ce-hp-canc_cnt"></i>Cancelamento — Aguardando CNT</span><span><i class="ce-hp-dot ce-hp-canc_ag"></i>Cancelamento — Aguardando Cancelamento</span><span><i class="ce-hp-dot ce-hp-canc_bft"></i>Cancelamento — Aguardando Pagto BFT</span><span><i class="ce-hp-dot ce-hp-cancelado"></i>Cancelado</span></div>
+   <div class="ce-hp-legenda"><span><i class="ce-hp-dot ce-hp-verde"></i>Aguardando postagem</span><span><i class="ce-hp-dot ce-hp-amarelo"></i>Postado — aguardando coleta</span><span><i class="ce-hp-dot ce-hp-vermelho"></i>Expedido / coletado</span><span><i class="ce-hp-dot ce-hp-canc_cnt"></i>Cancelamento — Aguardando CNT</span><span><i class="ce-hp-dot ce-hp-canc_ag"></i>Cancelamento — Aguardando Cancelamento</span><span><i class="ce-hp-dot ce-hp-canc_bft"></i>Cancelamento — Aguardando Pagto BFT</span><span><i class="ce-hp-dot ce-hp-cancelado"></i>Cancelado</span><span><i class="ce-hp-dot ce-hp-correcao_nf"></i>Correção de NF</span></div>
    </div>`;
    main.appendChild(s);
    $('ce-hp-status').onchange=render;
@@ -12136,26 +12677,27 @@ main.main-content > .view.active{display:block;}
   // V189 (Egress): antes disparava a cada 60 s mesmo com a aba escondida ou em outra tela.
   // Agora: a cada 120 s, só se a aba do navegador está visível, logada e a tela Via Leitor está aberta.
   const INTERVALO_MS=120000;
-  let ultimoRefresh=Date.now();
+  // V209: a atualização acontece no MESMO minuto em todos os PCs (relógio de parede: minutos pares :00, :02, :04...),
+  // em vez de a cada 2 min contados a partir de quando cada PC abriu a tela.
+  let ultimoSlot=Math.floor(Date.now()/INTERVALO_MS);
   function viaLeitorVisivel(){
     const h=document.getElementById('tbl-via-expedicao');
     return !!h && h.offsetParent!==null;   // oculto por qualquer ancestral display:none => null
   }
   function tentar(){
-    if(document.hidden)return;
+    const slot=Math.floor(Date.now()/INTERVALO_MS);
+    if(slot===ultimoSlot)return;                       // ainda no mesmo bloco de 2 min
+    if(document.hidden)return;                          // aba escondida: não atualiza (e volta a atualizar assim que ficar visível)
     if(!window.CE_AUTH?.session?.access_token)return;
-    if(Date.now()-ultimoRefresh<INTERVALO_MS-1000)return;
     if(!viaLeitorVisivel())return;
-    ultimoRefresh=Date.now();
+    ultimoSlot=slot;
     try{
       if(typeof window.CE_VIA_RECARREGAR==='function')window.CE_VIA_RECARREGAR({silencioso:true});
     }catch(e){}
   }
-  setInterval(tentar,30000);
-  // Ao voltar para a aba depois de muito tempo, atualiza uma vez (sem esperar o próximo ciclo).
-  document.addEventListener('visibilitychange',function(){
-    if(!document.hidden && Date.now()-ultimoRefresh>INTERVALO_MS*2)tentar();
-  });
+  setInterval(tentar,5000);   // só confere o relógio local (sem rede) a cada 5 s
+  // Ao voltar para a aba, atualiza na hora se já passou algum bloco.
+  document.addEventListener('visibilitychange',function(){ if(!document.hidden)tentar(); });
 })();
 </script>
 
@@ -12275,19 +12817,22 @@ main.main-content > #ce-historico-postagens.ce-nav-visible{display:block!importa
  async function carregarConfig(){
    if(!window.CE_AUTH.session)return;
    let u=[];let t,c,f;
+   // APP CELULAR/geral: usuários, clientes ignorados e feriados disparam junto com o primeiro bloco (antes esperavam um a um)
+   const pU=rest('config_usuarios?select=id,nome,email,tipo,perfil,filial,empresa,ativo,ordem&order=ordem.asc').catch(async()=>{
+     const x=await rest('config_usuarios?select=id,nome,tipo,filial,empresa,ativo,ordem&order=ordem.asc');
+     return (x||[]).map(y=>({...y,email:'',perfil:'OPERACIONAL'}));
+   });
+   const pI=rest('config_clientes_ignorados?select=id,codigo_cliente,observacao,ativo&order=codigo_cliente.asc').catch(()=>[]);
+   const pF=rest('config_feriados?select=id,data,descricao,uf,municipio,ativo,criado_em&order=data.asc').catch(e=>{console.warn('[FERIADOS]',e);return [];});
+   pU.catch(()=>{});
    [t,c,f]=await Promise.all([
      rest('config_transportadoras?select=id,nome,nome_exibicao,cnpj,exige_rastreio,permite_multiplos_volumes,volume_padrao,ativo,ordem&order=ordem.asc'),
      rest('config_cortes?select=id,transportadora_id,filial,hora_corte,tipo_regra,dias_uteis,observacao,ativo'),
      rest('config_filiais?select=id,codigo,empresa,nome,ativo&order=codigo.asc')
    ]);
-   try{
-     u=await rest('config_usuarios?select=id,nome,email,tipo,perfil,filial,empresa,ativo,ordem&order=ordem.asc');
-   }catch(_e){
-     u=await rest('config_usuarios?select=id,nome,tipo,filial,empresa,ativo,ordem&order=ordem.asc');
-     u=(u||[]).map(x=>({...x,email:'',perfil:'OPERACIONAL'}));
-   }
-   let ign=[];try{ign=await rest('config_clientes_ignorados?select=id,codigo_cliente,observacao,ativo&order=codigo_cliente.asc')}catch(e){}
-   let fer=[];try{fer=await rest('config_feriados?select=id,data,descricao,uf,municipio,ativo,criado_em&order=data.asc')}catch(e){console.warn('[FERIADOS]',e)}
+   u=await pU;
+   const ign=await pI;
+   const fer=await pF;
 window.CE_CFG={transportadoras:t||[],cortes:c||[],usuarios:u||[],filiais:f||[],clientes_ignorados:ign||[],feriados:fer||[]};
 // V189h: configuração vazia = sessão/permissão com problema (o banco devolve [] sem erro). Tenta renovar a sessão uma vez
 // e, se continuar vazia, mostra na tela o motivo provável (antes ficava tudo em branco, sem aviso).
@@ -12872,6 +13417,7 @@ try{preencherTransportadoras?.();renderListaTransportadorasModal?.();}catch(e){}
  const br=s=>{const m=String(s||'').match(/^(\d{4})-(\d{2})-(\d{2})/);return m?`${m[3]}/${m[2]}/${m[1]}`:(s||'—')};
  const normTr=v=>{let n=String(v||'').trim().toUpperCase();if(['PAC','SEDEX','CORREIOS'].includes(n))return 'CORREIOS';if(n==='LOGGI')return 'LOGGI - POA RS';if(n.startsWith('TROCA'))return 'TROCA';return n};
  let base=[],pagina=0,temProxima=false;
+ const viaUlt={assin:'',ts:0,imp:''};   // V208
  const TAM=2000;
  async function get(path){
    const r=await fetch(SB+'/rest/v1/'+path,{method:'GET',headers:{apikey:KEY,Authorization:'Bearer '+KEY,Accept:'application/json','Accept-Profile':'public'},cache:'no-store'});
@@ -12879,6 +13425,27 @@ try{preencherTransportadoras?.();renderListaTransportadorasModal?.();}catch(e){}
    return r.json();
  }
  // V189: single-flight (uma consulta por vez) e modo silencioso (atualização automática não apaga a tabela).
+ // V217: agendamentos do Mercado Livre (view pequena; recarrega no máximo a cada 5 min). Falhou? segue sem agendamento.
+ let agendMap=new Map(),agendTs=0;
+ const nz=v=>String(v??'').replace(/\D/g,'').replace(/^0+/,'');
+ // V219: agendados do Mercado Livre DESLIGADOS (para religar: window.CE_AGENDADOS_ML=true antes de carregar a Via Leitor).
+ async function carregarAgendados(){
+   if(window.CE_AGENDADOS_ML!==true){agendMap=new Map();return;}
+   if(Date.now()-agendTs<5*60*1000)return;
+   try{
+     const d=await get('v_pedidos_agendados_ml?select=filial,pedido,nota,data_envio&filial=not.is.null&pedido=not.is.null&limit=5000');
+     const m=new Map();
+     (Array.isArray(d)?d:[]).forEach(a=>{const k=String(a.filial)+'|'+nz(a.pedido);if(!m.has(k))m.set(k,[]);m.get(k).push({nota:nz(a.nota),data:String(a.data_envio||'').slice(0,10)});});
+     agendMap=m;agendTs=Date.now();
+   }catch(e){console.warn('[AGENDADOS ML] indisponível — sem agendamento nesta carga',e);}
+ }
+ // chave filial + pedido + NF (se a linha agendada ainda não tem NF gravada, vale filial + pedido)
+ function agendadoDe(x){
+   const l=agendMap.get(String(x.filial)+'|'+nz(x.pedido));if(!l)return '';
+   const nf=nz(x.nf);
+   const achou=l.filter(a=>!a.nota||!nf||a.nota===nf).map(a=>a.data).filter(Boolean).sort();
+   return achou[0]||'';
+ }
  let viaVoo=null;
  function carregar(opts){
    if(window.CE_ASSINATURA_ONLY) return Promise.resolve();   // app Assinatura: não carrega o Via Leitor
@@ -12898,12 +13465,32 @@ try{preencherTransportadoras?.();renderListaTransportadorasModal?.();}catch(e){}
      // V189: início da operação — não exibe pedidos faturados antes desta data (nada é apagado; é só filtro de leitura).
      const corte=window.CE_VIA_DATA_MINIMA?`&data_saida_entrada=gte.${encodeURIComponent(window.CE_VIA_DATA_MINIMA+'T00:00:00-03:00')}`:'';
      const path=`via_leitor?select=filial,nf,pedido,cliente_codigo,cliente_nome,cpf_cnpj,transportadora,data_saida_entrada,data_autorizacao,hora_autorizacao,chave_nfe,data_limite,volume,total_unidades,valor_nf,peso,cidade,uf,data_emissao&filial=in.(${filiais})${corte}&order=data_saida_entrada.asc,nf.asc&limit=${TAM+1}&offset=${pagina*TAM}`;
+     // V208 (Egress): a atualização automática (a cada 2 min, em cada PC com o Via Leitor aberto) baixava ~2000 linhas toda vez.
+     // Agora ela faz antes uma consulta mínima (total + NF mais recente, ~200 bytes) e só baixa a lista se algo mudou
+     // ou se já passaram 10 min desde a última carga completa. Botão "Atualizar" / troca de filtro continuam carregando tudo.
+     const assin=`${filiais}|${corte}|${pagina}`;
+     if(silencioso&&base.length&&viaUlt.assin===assin&&Date.now()-viaUlt.ts<10*60*1000){
+       try{
+         const rr=await fetch(SB+'/rest/v1/via_leitor?select=chave_nfe&filial=in.('+filiais+')'+corte+'&order=data_saida_entrada.desc,nf.desc&limit=1',
+           {headers:{apikey:KEY,Authorization:'Bearer '+KEY,Accept:'application/json','Accept-Profile':'public',Prefer:'count=exact'},cache:'no-store'});
+         if(rr.ok){
+           const cr=rr.headers.get('content-range')||'';
+           const topo=(await rr.json())?.[0]?.chave_nfe||'';
+           const imp=cr+'|'+topo;
+           if(imp===viaUlt.imp)return;           // nada mudou: não baixa a lista
+           viaUlt.imp=imp;
+         }
+       }catch(e){/* se a checagem falhar, segue para a carga normal */}
+     }
      let dados=await get(path);
+     viaUlt.assin=assin;viaUlt.ts=Date.now();
+     if(!silencioso||!viaUlt.imp)viaUlt.imp='';
      temProxima=dados.length>TAM;
      if(temProxima)dados=dados.slice(0,TAM);
+     await carregarAgendados();
      base=dados
        .filter(x=>!window.CE_CLIENTE_IGNORADO?.(x.cliente_codigo??''))
-       .map(x=>({...x,transportadora:normTr(x.transportadora),hora_saida:String(x.hora_autorizacao||'').slice(0,5)}));
+       .map(x=>{const ag=agendadoDe(x);return {...x,transportadora:normTr(x.transportadora),hora_saida:String(x.hora_autorizacao||'').slice(0,5),...(ag?{data_limite:ag,agendado:ag}:{})};});
      window.ceViaDadosAtuais=base;
      preencherTransportes();
      render();
@@ -12915,6 +13502,7 @@ try{preencherTransportadoras?.();renderListaTransportadorasModal?.();}catch(e){}
      host.innerHTML=`<div class="via-exp-empty"><b>Não foi possível carregar os dados da VIEW Via Leitor.</b><br>${esc(e.message)}</div>`;
    }
  }
+ window.addEventListener('ce-obs-atualizadas',()=>{try{if(base.length&&$('tbl-via-expedicao'))render()}catch(e){}});
  function preencherTransportes(){
    const s=$('via-exp-transporte');if(!s)return;
    const atual=s.value;
@@ -12941,7 +13529,7 @@ try{preencherTransportadoras?.();renderListaTransportadorasModal?.();}catch(e){}
  function ceViaAtrasadoItem(x){
    const obj={transporte:x.transportadora,filial:x.filial,data:x.data_saida_entrada,hora:x.hora_saida,data_limite:x.data_limite};
    const corteTexto=String(window.ceCorteTexto?.(x.transportadora,x.filial)||'').toLowerCase();
-   const uteis=corteTexto.includes('útil')||corteTexto.includes('uteis')||corteTexto.includes('úteis');
+   const uteis=!x.agendado&&(corteTexto.includes('útil')||corteTexto.includes('uteis')||corteTexto.includes('úteis'));
    const dl=uteis?(window.ceDataLimite?.(obj)||x.data_limite||''):(x.data_limite||window.ceDataLimite?.(obj)||'');
    const tempo=window.ceTempoRestante?.({...obj,data_limite:dl})||'—';
    return String(tempo).toUpperCase()==='ATRASADO';
@@ -12967,6 +13555,8 @@ try{preencherTransportadoras?.();renderListaTransportadorasModal?.();}catch(e){}
    const host=$('tbl-via-expedicao');if(!host)return;
    garantirFiltroColuna();
    let a=[...base].filter(window.CE_REGISTRO_PERMITIDO||(()=>true));
+   // V225: observação "Correção de NF" tira a NF da lista (some na hora neste PC; nos demais pela view via_leitor — bloco 33).
+   a=a.filter(x=>!window.CE_OBS?.ehCorrecao?.(x.filial,x.nf));
    const f=$('via-exp-filial')?.value||'';
    const t=normTr($('via-exp-transporte')?.value||'');
    const q=String($('via-exp-busca')?.value||'').trim().toLowerCase();
@@ -12983,7 +13573,7 @@ try{preencherTransportadoras?.();renderListaTransportadorasModal?.();}catch(e){}
      a=a.filter(x=>{
        const obj={transporte:x.transportadora,filial:x.filial,data:x.data_saida_entrada,hora:x.hora_saida,data_limite:x.data_limite};
        const ct=String(window.ceCorteTexto?.(x.transportadora,x.filial)||'').toLowerCase();
-       const uteis=ct.includes('útil')||ct.includes('uteis')||ct.includes('úteis');
+       const uteis=!x.agendado&&(ct.includes('útil')||ct.includes('uteis')||ct.includes('úteis'));
        const dl=String((uteis?(window.ceDataLimite?.(obj)||x.data_limite):(x.data_limite||window.ceDataLimite?.(obj)))||'').slice(0,10);
        if(!/^\d{4}-\d{2}-\d{2}$/.test(dl))return true; // sem data limite reconhecível: não esconde
        return dl<=hoje&&dl>=ini;
@@ -13011,12 +13601,12 @@ try{preencherTransportadoras?.();renderListaTransportadorasModal?.();}catch(e){}
    host.innerHTML=`<div class="ce-sb-pager"><button id="v3-ant" ${pagina===0?'disabled':''}>‹ Anterior</button><span>Página ${pagina+1} · XMLS · API anon</span><button id="v3-prox" ${temProxima?'':'disabled'}>Próxima ›</button></div><table class="via-exp-table"><thead><tr><th></th><th data-sort="filial">FILIAL</th><th data-sort="nf">NF</th><th data-sort="pedido">PEDIDO</th><th data-sort="cliente_codigo">CLIENTE</th><th data-sort="transportadora">TRANSPORTE</th><th data-sort="total_unidades">QTD.</th><th data-sort="volume">VOLUME</th><th data-sort="data_saida_entrada">DATA FAT.</th><th>HORÁRIO AUT.</th><th>CORTE</th><th data-sort="data_limite">DATA LIMITE</th><th>TEMPO RESTANTE</th><th>OBSERVAÇÃO</th></tr></thead><tbody>${a.map(x=>{
      const obj={transporte:x.transportadora,filial:x.filial,data:x.data_saida_entrada,hora:x.hora_saida,data_limite:x.data_limite};
      const corteTexto=String(window.ceCorteTexto?.(x.transportadora,x.filial)||'');
-     const regraDiasUteis=corteTexto.toLowerCase().includes('útil')||corteTexto.toLowerCase().includes('uteis')||corteTexto.toLowerCase().includes('úteis');
+     const regraDiasUteis=!x.agendado&&(corteTexto.toLowerCase().includes('útil')||corteTexto.toLowerCase().includes('uteis')||corteTexto.toLowerCase().includes('úteis'));
      const dl=regraDiasUteis ? (window.ceDataLimite?.(obj)||x.data_limite||'') : (x.data_limite||window.ceDataLimite?.(obj)||'');
      const tempo=window.ceTempoRestante?.({...obj,data_limite:dl})||'—';
      const atrasado=String(tempo).toUpperCase()==='ATRASADO';
      const k=`${x.filial}|${x.nf}|${x.pedido}`;
-     return `<tr><td class="via-status-cell"><span class="via-dot ${atrasado?'late':'ok'}" title="${atrasado?'Fora do prazo':'Dentro do prazo'}"></span></td><td>${esc(x.filial)}</td><td class="mono">${esc(x.nf)}</td><td class="mono">${esc(x.pedido)}</td><td class="mono">${esc(x.cliente_codigo||'—')}</td><td>${esc(x.transportadora||'—')}</td><td class="mono">${esc(x.total_unidades??'—')}</td><td class="mono">${esc(x.volume??'—')}</td><td>${esc(br(x.data_saida_entrada))}</td><td class="mono">${esc(x.hora_saida||'—')}</td><td class="mono">${esc(window.ceCorteTexto?.(x.transportadora,x.filial)||'—')}</td><td class="mono">${esc(dl?br(dl):'—')}</td><td class="mono">${esc(tempo)}</td><td class="ce-obs-cell"><span class="ce-obs-inline">${esc(window.CE_OBS?.get(k)||'—')}</span><button type="button" class="ce-obs-pencil" data-key="${esc(k)}" data-ref="${esc(`Filial ${x.filial} · NF ${x.nf} · Pedido ${x.pedido}`)}" title="Adicionar ou editar observação">✎</button></td></tr>`;
+     return `<tr><td class="via-status-cell"><span class="via-dot ${atrasado?'late':'ok'}" title="${atrasado?'Fora do prazo':'Dentro do prazo'}"></span></td><td>${esc(x.filial)}</td><td class="mono">${esc(x.nf)}</td><td class="mono">${esc(x.pedido)}${x.agendado?` <span class="ce-agend" title="Pedido agendado no Mercado Livre — envio em ${esc(br(x.agendado))}">📅 ${esc(br(x.agendado).slice(0,5))}</span>`:''}</td><td class="mono">${esc(x.cliente_codigo||'—')}</td><td>${esc(x.transportadora||'—')}</td><td class="mono">${esc(x.total_unidades??'—')}</td><td class="mono">${esc(x.volume??'—')}</td><td>${esc(br(x.data_saida_entrada))}</td><td class="mono">${esc(x.hora_saida||'—')}</td><td class="mono">${esc(window.ceCorteTexto?.(x.transportadora,x.filial)||'—')}</td><td class="mono">${esc(dl?br(dl):'—')}</td><td class="mono">${esc(tempo)}</td><td class="ce-obs-cell"><span class="ce-obs-inline">${esc(window.CE_OBS?.get(k)||'—')}</span><button type="button" class="ce-obs-pencil" data-key="${esc(k)}" data-ref="${esc(`Filial ${x.filial} · NF ${x.nf} · Pedido ${x.pedido}`)}" title="Adicionar ou editar observação">✎</button></td></tr>`;
    }).join('')}</tbody></table>`;
    $('v3-ant')?.addEventListener('click',()=>{if(pagina>0){pagina--;carregar()}});
    $('v3-prox')?.addEventListener('click',()=>{if(temProxima){pagina++;carregar()}});
@@ -13185,11 +13775,12 @@ try{preencherTransportadoras?.();renderListaTransportadorasModal?.();}catch(e){}
   <div class="ce-head"><strong>Observação do pedido</strong><button type="button" class="ce-x" id="ceObsFechar">×</button></div>
   <div class="ce-body">
    <div class="ce-ref" id="ceObsRef"></div>
-   <textarea id="ceObsTexto" placeholder="Digite a observação. Ex.: Esperando OK do vendedor para enviar"></textarea>
+   <textarea id="ceObsTexto" placeholder="Digite a observação. Ex.: Esperando OK do vendedor para enviar. Use \"Correção de NF\" para tirar a NF da lista."></textarea>
    <div class="ce-quick">
     <button type="button" data-ce-quick="Esperando OK do vendedor para enviar">Esperando OK do vendedor</button>
     <button type="button" data-ce-quick="Aguardando confirmação do cliente">Aguardando confirmação do cliente</button>
     <button type="button" data-ce-quick="Aguardando liberação para envio">Aguardando liberação</button>
+    <button type="button" data-ce-quick="Correção de NF" style="border-color:#0d9488;color:#0f766e;font-weight:800">Correção de NF</button>
    </div>
   </div>
   <div class="ce-foot"><button type="button" id="ceObsExcluir">Remover observação</button><button type="button" id="ceObsSalvar">Salvar observação</button></div>
@@ -13291,7 +13882,9 @@ try{preencherTransportadoras?.();renderListaTransportadorasModal?.();}catch(e){}
  };
 
  let n=0,t=setInterval(()=>{n++;if(window.CE_AUTH?.session?.access_token&&typeof window.CE_REST==='function'){clearInterval(t);carregar()}else if(n>240)clearInterval(t)},250);
- window.CE_OBS={get:k=>String(obs[k]||''),porNF};
+ const ehCorr=v=>String(v||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').trim().toLowerCase()==='correcao de nf';
+ // V225: observação exatamente "Correção de NF" (sem acento/maiúscula) = NF em correção.
+ window.CE_OBS={get:k=>String(obs[k]||''),porNF,ehCorrecao:(f,nf)=>ehCorr(porNF(f,nf)),ehCorr};
  window.CE_RECARREGAR_OBSERVACOES=carregar;
 })();
 </script>
@@ -15829,7 +16422,51 @@ body.ce-assinatura-only summary { color:#111827 !important; }
   else ceForcarAssinaturasClaro();
 })();
 </script>
-<div id="ce-build-badge" title="Versão do arquivo em uso" style="position:fixed;left:6px;bottom:4px;z-index:2147483600;font:10px/1 system-ui,sans-serif;color:#64748b;background:rgba(255,255,255,.75);padding:2px 6px;border-radius:4px;pointer-events:none">ASSINATURA · V206 · 20/10</div>
+<style id="ce-celular-sair">
+#ce-cel-barra{display:none}
+body.ce-assinatura-only #ce-cel-barra.ativa{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:0 0 12px;padding:8px 12px;border:1px solid var(--border,#dfe3e8);border-radius:12px;background:#fff;color:#111827;font-size:13px}
+body.ce-assinatura-only #ce-cel-barra .ce-cel-quem{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:700}
+body.ce-assinatura-only #ce-cel-barra button{flex-shrink:0;min-height:40px;padding:0 16px;border:1px solid #cfd5dc;border-radius:10px;background:#fff;color:#111827;font-weight:800;font-size:13px;cursor:pointer}
+body.ce-assinatura-only #ce-cel-barra button.confirmar{background:#b42318;border-color:#b42318;color:#fff}
+</style>
+<script id="ce-celular-sair-js">
+(function(){
+  let barra=null,timer=null;
+  function criar(){
+    const main=document.querySelector('main.main-content');
+    if(!main)return null;
+    const b=document.createElement('div');b.id='ce-cel-barra';
+    b.innerHTML='<span class="ce-cel-quem"></span><button type="button" id="ce-cel-sair">Sair</button>';
+    main.prepend(b);
+    const btn=b.querySelector('#ce-cel-sair');
+    btn.addEventListener('click',()=>{
+      // 1º toque pede confirmação (evita sair sem querer); 2º toque sai e volta para a tela de login
+      if(!btn.classList.contains('confirmar')){
+        btn.classList.add('confirmar');btn.textContent='Confirmar saída';
+        clearTimeout(timer);timer=setTimeout(()=>{btn.classList.remove('confirmar');btn.textContent='Sair'},4000);
+        return;
+      }
+      try{
+        ['ce_auth_session_v1','expedicao_filial_inicial','expedicao_resumo_filial'].forEach(k=>localStorage.removeItem(k));
+      }catch(e){}
+      location.reload();
+    });
+    return b;
+  }
+  function atualizar(){
+    const perfil=window.CE_AUTH&&window.CE_AUTH.perfil;
+    if(!barra)barra=document.getElementById('ce-cel-barra')||criar();
+    if(!barra)return;
+    if(perfil){
+      barra.classList.add('ativa');
+      barra.querySelector('.ce-cel-quem').textContent=String(perfil.usuario||perfil.email||perfil.nome||'');
+    }else barra.classList.remove('ativa');
+  }
+  document.addEventListener('DOMContentLoaded',atualizar);
+  setInterval(atualizar,700);
+})();
+</script>
+<div id="ce-build-badge" title="Versão do arquivo em uso" style="position:fixed;left:6px;bottom:4px;z-index:2147483600;font:10px/1 system-ui,sans-serif;color:#64748b;background:rgba(255,255,255,.75);padding:2px 6px;border-radius:4px;pointer-events:none">Celular V225 · 02/12</div>
 <script>
 /* V199 — AVISO VISUAL À PROVA DE NAVEGADOR: se o Chrome estiver bloqueando as caixas de diálogo
    ("Impedir que esta página crie diálogos adicionais"), alert() volta na hora sem mostrar nada e o operador
