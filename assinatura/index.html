@@ -63,7 +63,7 @@
 <head>
 <meta charset="UTF-8">
 <script>window.CE_ASSINATURA_ONLY=true;</script>
-<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, minimum-scale=1, maximum-scale=1, viewport-fit=cover">
 <!-- APP CELULAR (PWA): permite "Instalar aplicativo" no Chrome e "Adicionar à Tela de Início" no iPhone -->
 <link rel="manifest" href="./manifest.webmanifest">
 <meta name="theme-color" content="#121A24">
@@ -16274,6 +16274,13 @@ body.ce-v184-dark .empty .big{filter:grayscale(.3) brightness(.9)}
   setInterval(()=>{ if(window.ceFilialTravadaAtual&&window.ceFilialTravadaAtual()) aplicarTrava(); },3000);
 })();
 </script>
+<style id="ce-celular-sem-rolagem-lateral">
+html,body{overflow-x:hidden!important;max-width:100vw}
+body.ce-assinatura-only .main-content,body.ce-assinatura-only #view-assinatura,body.ce-assinatura-only .app-shell{max-width:100vw!important;min-width:0!important;margin-left:0!important}
+body.ce-assinatura-only .app-shell{display:block!important;grid-template-columns:1fr!important}
+body.ce-assinatura-only .main-content{padding-left:12px!important;padding-right:12px!important;width:100%!important;box-sizing:border-box}
+body.ce-assinatura-only .topbar,body.ce-assinatura-only header.topbar,body.ce-assinatura-only .sidebar,body.ce-assinatura-only #assinatura-filtro-empresa,body.ce-assinatura-only #view-assinatura .toolbar{display:none!important}
+</style>
 <!-- APP ASSINATURA (V206): mesma base da Central atual (login por empresa, renovação de sessão, carga enxuta) abrindo só na tela de assinatura do celular -->
 <style id="ce-mobile-assinatura-only">
   body.ce-assinatura-only nav.main-nav,
@@ -16282,7 +16289,7 @@ body.ce-v184-dark .empty .big{filter:grayscale(.3) brightness(.9)}
   body.ce-assinatura-only main.main-content > .view:not(#view-assinatura),
   body.ce-assinatura-only main.main-content > #ce-historico-postagens {display:none!important}
   body.ce-assinatura-only #view-assinatura {display:block!important}
-  @media(max-width:700px){
+  @media all{
     body.ce-assinatura-only .main-content{padding:10px!important}
     body.ce-assinatura-only .topbar{padding-left:12px!important;padding-right:12px!important}
   }
@@ -16303,7 +16310,7 @@ body.ce-v184-dark .empty .big{filter:grayscale(.3) brightness(.9)}
 })();
 </script>
 <style id="ce-assinatura-mobile-simples">
-@media (max-width: 760px){
+@media all{
   body.ce-assinatura-only .topbar,
   body.ce-assinatura-only .sidebar,
   body.ce-assinatura-only nav,
