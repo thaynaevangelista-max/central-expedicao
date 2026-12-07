@@ -1,5 +1,6 @@
 <!DOCTYPE html>
-<!-- APP CELULAR V225: Central V225 + tela única de assinatura (romaneio: transportadora, NFs, volumes; dados do motorista/cliente; assinatura). Carrega só romaneios pendentes de assinatura; mostra quantidade de NFs e volumes (sem lista de NFs); não carrega Histórico, Via Leitor nem observações. -->
+<!-- V227: Painel Diário (aba exclusiva do ADMIN no Painel da Operação): matriz dia x colaborador com cores de meta, filtros de bipagem/unidade/quantidade e indicador mensal (rode o bloco 34) em abas Diário e Mensal separadas, com nomes fixos selecionáveis. Inclui V226 (bipagem em fila) e V225. -->
+<!-- V226: bipagem de postagens em FILA — leituras rápidas não se perdem (campo não trava mais durante a consulta) e o rastreio sempre vai para a NF certa. Inclui tudo da V225. -->
 <!-- V225: (1) motoboy CANCELADO no site dos motoboys = status "Cancelado" no Histórico e some do Via Leitor (rode o bloco 33); (2) observação rápida "Correção de NF" no Via Leitor: a NF some da lista e o Histórico mostra o status "Correção de NF". -->
 <!-- V178: Histórico consulta postagens diretamente no Supabase por NF+filial para definir coletado -->
 <!-- V223: "Gerado por" só aparece depois que o romaneio é finalizado; romaneio aberto mostra "—". -->
@@ -62,25 +63,8 @@
 <html lang="pt-BR">
 <head>
 <meta charset="UTF-8">
-<script>window.CE_ASSINATURA_ONLY=true;</script>
-<meta name="viewport" content="width=device-width, initial-scale=1, minimum-scale=1, maximum-scale=1, viewport-fit=cover">
-<!-- APP CELULAR (PWA): permite "Instalar aplicativo" no Chrome e "Adicionar à Tela de Início" no iPhone -->
-<link rel="manifest" href="./manifest.webmanifest">
-<meta name="theme-color" content="#121A24">
-<link rel="icon" type="image/png" href="./icon-192.png">
-<link rel="apple-touch-icon" href="./icon-192.png">
-<meta name="mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-title" content="Assinaturas">
-<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<script>
-if('serviceWorker' in navigator){
-  window.addEventListener('load',function(){
-    navigator.serviceWorker.register('./sw.js').catch(function(e){console.warn('[PWA] service worker não registrado',e)});
-  });
-}
-</script>
-<title>Assinatura de Retirada — Central de Expedição</title>
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1">
+<title>V189 — Central de Expedição</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600;700&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <style>
@@ -3848,40 +3832,7 @@ if('serviceWorker' in navigator){
     counters.romaneio=Math.max(0,...numsR);
     counters.postagem=postagens.length;
   }
-  // APP CELULAR: carrega SÓ os romaneios pendentes de assinatura (e as NFs deles, uma vez só) — não a janela de 30 dias da Central.
-  async function ceCargaCelular(){
-    const rs=await ceOpPaginar('romaneios?select='+CE_ROM_COLS+'&status=eq.aguardando_assinatura&order=criado_em.asc,id.asc');
-    const antigos=new Map(romaneios.map(r=>[r.uuid,r]));
-    const porUuid=new Map(),novosRom=[],faltam=[];
-    for(const x of rs){
-      const velho=antigos.get(x.id);
-      if(velho&&!ceRomSujo(velho)&&(velho.itens||[]).length){
-        const itens=velho.itens,ass=velho.assinatura;
-        Object.assign(velho,ceMapRom(x));velho.itens=itens;velho.assinatura=ass||null;
-        novosRom.push(velho);porUuid.set(x.id,velho);
-      }else{
-        const r=ceMapRom(x);novosRom.push(r);porUuid.set(x.id,r);faltam.push(x.id);
-      }
-    }
-    const codigosMantidos=new Set(novosRom.filter(r=>!faltam.includes(r.uuid)).map(r=>r.id));
-    let novasPost=postagens.filter(p=>codigosMantidos.has(p.romaneio_id));
-    for(let i=0;i<faltam.length;i+=30){
-      const ps=await ceOpPaginar('postagens?select='+CE_POST_COLS+'&romaneio_id=in.('+faltam.slice(i,i+30).join(',')+')&order=criado_em.asc,id.asc');
-      for(const x of ps){
-        const rom=porUuid.get(x.romaneio_id);
-        const p=ceMapPost(x,rom);
-        if(rom&&!rom.itens.includes(p.id))rom.itens.push(p.id);
-        novasPost.push(p);
-      }
-    }
-    romaneios=novosRom;postagens=novasPost;
-    CE_SNAP.rom.clear();CE_SNAP.post.clear();
-    romaneios.forEach(ceMarcarRomLimpo);postagens.forEach(ceMarcarPostLimpo);
-    CE_SYNC.ultimoFull=Date.now();
-    return true;
-  }
   async function ceCargaCompleta(){
-    if(window.CE_ASSINATURA_ONLY)return ceCargaCelular();
     const J=ceJanelaIni();
     const [rs,ps0]=await Promise.all([
       // V203: romaneios da janela OU ainda não assinados (abertos/pendentes nunca ficam de fora)
@@ -6945,7 +6896,6 @@ $$('[data-ciencia-transporte]',host).forEach(btn=>{
   }
   async function ceEnriquecerItensRomaneioXmls(itens){
     const lista=Array.isArray(itens)?itens:[];
-    if(window.CE_ASSINATURA_ONLY) return lista;   // APP CELULAR: sem lista de NFs na tela, não precisa buscar XML de cada NF (era o que demorava ~1 min)
     const faltantes=lista.filter(i=>{
       ceAplicarDadosXmlItem(i);
       return !i.cliente_nome || i.valor_nf===undefined || i.valor_nf===null || i.valor_nf==='';
@@ -7309,7 +7259,7 @@ $$('[data-ciencia-transporte]',host).forEach(btn=>{
             <span class="rid mono">${rom.tipo_retira||rom.tipo==='retira' ? 'NF '+escapeHtml(rom.nf_retira||itens[0]?.nf||'—') : escapeHtml(rom.id)}</span>
             <span class="badge badge-aberto">${rom.tipo_retira||rom.tipo==='retira' ? 'AGUARDANDO RETIRADA' : 'AGUARDANDO'}</span>
           </div>
-          <div class="info"><b>${escapeHtml((rom.empresa||empresaAtual).toUpperCase())}</b> · ${rom.tipo_retira||rom.tipo==='retira' ? 'Tipo: <b>RETIRA</b> · Bipado por: <b>'+escapeHtml(rom.bipador_retira||itens[0]?.bipador||'—')+'</b>' : 'Transportadora: <b>'+escapeHtml(rom.transportadora||rom.motorista||'—')+'</b> · Saída: '+escapeHtml(rom.data)} · ${itens.length} NF(s) · ${itens.reduce((a,p)=>a+(parseInt(p.volumes??p.volume??1,10)||1),0)} volume(s)</div>
+          <div class="info"><b>${escapeHtml((rom.empresa||empresaAtual).toUpperCase())}</b> · ${rom.tipo_retira||rom.tipo==='retira' ? 'Tipo: <b>RETIRA</b> · Bipado por: <b>'+escapeHtml(rom.bipador_retira||itens[0]?.bipador||'—')+'</b>' : 'Transportadora: <b>'+escapeHtml(rom.transportadora||rom.motorista||'—')+'</b> · Saída: '+escapeHtml(rom.data)} · ${itens.length} volume(s)</div>
         </div>`;
       }).join('');
     }
@@ -7626,9 +7576,6 @@ $$('[data-ciencia-transporte]',host).forEach(btn=>{
         <tbody>${linhas || '<tr><td colspan="6" class="empty">Sem itens</td></tr>'}</tbody>
       </table>`;
     }
-
-    // APP CELULAR: sem lista de NFs (só a quantidade e o total de volumes, que já aparecem no resumo).
-    if(window.CE_ASSINATURA_ONLY) tabela='';
 
     // ---- bloco de retirada / assinatura ----
     let sigSection='';
@@ -10786,12 +10733,21 @@ $$('[data-ciencia-transporte]',host).forEach(btn=>{
     const x=canon(rastreio);
     return linhas().some(tr=>canon(tr.dataset.rastreio)===x);
   }
+  // ===== V226 — FILA DE BIPAGEM =====
+  // Antes: ao ler uma chave o campo era desativado até a consulta terminar (até vários segundos); as leituras seguintes
+  // caíam no vazio (NF "não registrada") e o rastreio podia ser gravado na NF errada (variável única compartilhada).
+  // Agora: cada leitura vai para uma FILA assim que termina (o campo é liberado na hora) e um único processador
+  // trata uma leitura por vez, na ordem em que foram bipadas.
+  const ceFilaBip=[]; let ceFilaBipRodando=false, ceUltimaTeclaBip=0;
+  function cePodeMoverFoco(){return (Date.now()-ceUltimaTeclaBip)>600}
   function limparLeitura(){
-    const c=$('ce-op-chave'); if(c){c.value='';c.disabled=false}
-    const r=$('ce-op-rastreio'); if(r)r.value='';
+    const c=$('ce-op-chave'), r=$('ce-op-rastreio');
+    const parado=cePodeMoverFoco()&&!ceFilaBip.length;   // só limpa os campos se ninguém estiver bipando agora
+    if(c){ if(parado)c.value=''; c.disabled=false; }
+    if(r&&parado) r.value='';
     $('ce-op-rastreio-box')?.classList.remove('ativo');
     pendenteRastreio=null;
-    setTimeout(()=>c?.focus(),40);
+    setTimeout(()=>{ if(document.activeElement!==c&&cePodeMoverFoco()) c?.focus(); },40);
   }
   function incluir(item,rastreio=''){
     // TRAVA FINAL contra duplo disparo do leitor.
@@ -10863,10 +10819,8 @@ $$('[data-ciencia-transporte]',host).forEach(btn=>{
     }
   }
   const ceChavesEmProcessamento=new Set();
-  async function processarChave(){
-    const input=$('ce-op-chave');
-    const chave=String(input.value||'').replace(/\D/g,'');
-    input.value=chave;
+  async function processarChaveValor(chaveIn){
+    const chave=String(chaveIn||'').replace(/\D/g,'');
     if(chave.length!==44) return;
 
     // O leitor pode disparar INPUT ao completar 44 dígitos e ENTER logo depois.
@@ -10875,7 +10829,6 @@ $$('[data-ciencia-transporte]',host).forEach(btn=>{
     // Não bloqueia por chave antes de conhecer a transportadora original.
     // Para CORREIOS/PAC/SEDEX, a mesma chave pode repetir com rastreio diferente.
     ceChavesEmProcessamento.add(chave);
-    input.disabled=true;
     const nf=chave.slice(25,34);
     $('ce-op-status').textContent='Consultando NF '+nf+'...';
 
@@ -10884,6 +10837,7 @@ $$('[data-ciencia-transporte]',host).forEach(btn=>{
       const jaLidas=linhas().filter(tr=>!tr.querySelector('.ce-op-empty') && tr.dataset.naoSalvar!=='1');
       if(jaLidas.length>=1){
         alert('RETIRA é individual por NF. Finalize esta bipagem antes de registrar outra retirada.');
+        ceChavesEmProcessamento.delete(chave);
         limparLeitura();
         return;
       }
@@ -10974,9 +10928,7 @@ $$('[data-ciencia-transporte]',host).forEach(btn=>{
       const rastLoggi=rastreioLoggiAuto(item);
       if(rastLoggi){
         pendenteRastreio={item,correios:false};
-        const campoRast=$('ce-op-rastreio');
-        if(campoRast) campoRast.value=rastLoggi;
-        await processarRastreio();
+        await processarRastreioValor(rastLoggi);
         const stOp=$('ce-op-status');
         if(stOp && stOp.textContent.indexOf('NF '+item.nf+' adicionada')===0) stOp.textContent='NF '+item.nf+' adicionada · rastreio LOGGI automático '+rastLoggi;
         return;
@@ -10987,7 +10939,7 @@ $$('[data-ciencia-transporte]',host).forEach(btn=>{
         $('ce-op-rastreio-label').textContent=correios?'Bipar rastreio Correios':'Bipar rastreio';
         $('ce-op-rastreio-box').classList.add('ativo');
         $('ce-op-status').textContent='NF '+item.nf+' localizada · aguardando rastreio';
-        setTimeout(()=>$('ce-op-rastreio')?.focus(),40);
+        setTimeout(()=>{ if(cePodeMoverFoco()) $('ce-op-rastreio')?.focus(); },40);
         return;
       }
 
@@ -11102,15 +11054,15 @@ $$('[data-ciencia-transporte]',host).forEach(btn=>{
     return null;
   }
 
-  async function processarRastreio(){
-    if(!pendenteRastreio)return;
-    const r=norm($('ce-op-rastreio')?.value);
+  async function processarRastreioValor(valorIn){
+    const pend=pendenteRastreio;           // V226: NF que está esperando este rastreio (não muda durante as consultas abaixo)
+    if(!pend)return;
+    const r=norm(valorIn);
     if(!r)return;
 
     // V184: chave NF-e (44 dígitos) nunca pode ser aceita como rastreio.
     const digitosRastreio=String(r).replace(/\D/g,'');
     if(digitosRastreio.length===44){
-      $('ce-op-rastreio').value='';
       $('ce-op-status').textContent='RASTREIO INVÁLIDO — foi lida uma chave NF-e';
       alert('Este campo aceita somente o rastreio. A chave NF-e possui 44 dígitos e não pode ser usada como rastreio.');
       setTimeout(()=>$('ce-op-rastreio')?.focus(),40);
@@ -11121,12 +11073,13 @@ $$('[data-ciencia-transporte]',host).forEach(btn=>{
     // o que não pode repetir é o rastreio, nem na sessão nem nas postagens já salvas.
     if(rastreioJaUsado(r)){
       const anterior=linhas().find(tr=>canon(tr.dataset.rastreio)===canon(r));
-      incluirRastreioDuplicado(pendenteRastreio.item,r,anterior);
+      incluirRastreioDuplicado(pend.item,r,anterior);
       return;
     }
     // REGRA GLOBAL: um rastreio nunca pode ser reutilizado, mesmo em outra NF,
     // pedido, filial, transportadora ou romaneio.
     const salvo=await buscarRastreioDuplicadoSalvo(r);
+    if(pendenteRastreio!==pend) return;    // V226: a leitura mudou durante a consulta — nunca grava o rastreio em outra NF
     if(salvo){
       const nfUsada=String(salvo.nf||'').replace(/^0+/,'')||salvo.nf||'—';
       $('ce-op-status').textContent='DUPLICIDADE — RASTREIO JÁ UTILIZADO';
@@ -11134,8 +11087,68 @@ $$('[data-ciencia-transporte]',host).forEach(btn=>{
       limparLeitura();
       return;
     }
-    incluir(pendenteRastreio.item,r);
+    incluir(pend.item,r);
   }
+
+  // Processador da fila: uma leitura por vez, na ordem bipada.
+  async function ceProcessarBip(t){
+    if(t.tipo==='chave'){
+      if(pendenteRastreio){
+        const nfp=pendenteRastreio.item?.nf||'';
+        $('ce-op-status').textContent='AGUARDANDO RASTREIO da NF '+nfp+' — chave lida foi ignorada; bipe o rastreio e depois a chave de novo';
+        alert('A NF '+nfp+' está aguardando o RASTREIO.\n\nA chave NF-e que acabou de ser lida foi ignorada. Bipe o rastreio da NF '+nfp+' e depois bipe a chave novamente.');
+        return;
+      }
+      await processarChaveValor(t.valor);
+      return;
+    }
+    if(!pendenteRastreio){
+      $('ce-op-status').textContent='Rastreio '+t.valor+' lido sem NF aguardando — ignorado. Bipe a chave da NF primeiro.';
+      alert('O rastreio '+t.valor+' foi lido, mas nenhuma NF está aguardando rastreio.\n\nBipe a chave da NF primeiro e depois o rastreio.');
+      return;
+    }
+    await processarRastreioValor(t.valor);
+  }
+  async function ceRodarFilaBip(){
+    if(ceFilaBipRodando) return;
+    ceFilaBipRodando=true;
+    try{
+      while(ceFilaBip.length){
+        const t=ceFilaBip.shift();
+        try{ await ceProcessarBip(t); }
+        catch(e){ console.error('[BIPAGEM FILA]',e); try{$('ce-op-status').textContent='Erro ao processar uma leitura — confira a lista e bipe de novo se faltar'}catch(_){} }
+      }
+    }finally{ ceFilaBipRodando=false; }
+  }
+  function ceEnfileirarBip(valor){
+    const raw=String(valor||'').trim();
+    if(!raw) return;
+    const dig=raw.replace(/\D/g,'');
+    const soDigitos=/^[\d\s.\-]+$/.test(raw);
+    if(soDigitos&&dig.length>=44){
+      for(let i=0;i+44<=dig.length;i+=44) ceFilaBip.push({tipo:'chave',valor:dig.slice(i,i+44)});
+    }else{
+      ceFilaBip.push({tipo:'rastreio',valor:raw});
+    }
+    if(ceFilaBipRodando) { try{$('ce-op-status').textContent='Leitura recebida — na fila ('+ceFilaBip.length+')'}catch(_){} }
+    ceRodarFilaBip();
+  }
+  // Move o que foi digitado/bipado no campo para a fila e libera o campo na hora.
+  function ceColetarCampo(el,enter){
+    ceUltimaTeclaBip=Date.now();
+    const raw=String(el.value||'');
+    const dig=raw.replace(/\D/g,'');
+    if(/^[\d\s.\-]*$/.test(raw)&&dig.length>=44){
+      const n=Math.floor(dig.length/44), resto=dig.slice(n*44);
+      el.value=resto;
+      ceEnfileirarBip(dig.slice(0,n*44));
+    }else if(enter&&raw.trim()){
+      el.value='';
+      ceEnfileirarBip(raw);
+    }
+  }
+  async function processarChave(){ ceColetarCampo($('ce-op-chave'),true); }        // compatibilidade
+  async function processarRastreio(){ ceColetarCampo($('ce-op-rastreio'),true); }   // compatibilidade
 
  
  function instalar(){
@@ -11147,13 +11160,26 @@ $$('[data-ciencia-transporte]',host).forEach(btn=>{
     const nc=chave.cloneNode(true);
     chave.parentNode.replaceChild(nc,chave);
     nc.dataset.regraReal='1';
-    nc.addEventListener('input',processarChave);
-    nc.addEventListener('keydown',e=>{if(e.key==='Enter')processarChave()});
+    nc.addEventListener('input',()=>ceColetarCampo(nc,false));
+    nc.addEventListener('keydown',e=>{ceUltimaTeclaBip=Date.now();if(e.key==='Enter'){e.preventDefault();ceColetarCampo(nc,true)}});
 
     const nr=rast.cloneNode(true);
     rast.parentNode.replaceChild(nr,rast);
-    nr.addEventListener('keydown',e=>{if(e.key==='Enter')processarRastreio()});
-    nr.addEventListener('change',processarRastreio);
+    nr.addEventListener('input',()=>ceColetarCampo(nr,false));
+    nr.addEventListener('keydown',e=>{ceUltimaTeclaBip=Date.now();if(e.key==='Enter'){e.preventDefault();ceColetarCampo(nr,true)}});
+    nr.addEventListener('change',()=>ceColetarCampo(nr,true));
+    // Rede de segurança: se a leitura cair fora dos campos (foco perdido), manda o foco para o campo certo ANTES da tecla ser digitada.
+    document.addEventListener('keydown',e=>{
+      try{
+        if(e.ctrlKey||e.metaKey||e.altKey)return;
+        const alvo=e.target, tag=(alvo&&alvo.tagName)||'';
+        if(tag==='INPUT'||tag==='TEXTAREA'||tag==='SELECT'||tag==='BUTTON'||(alvo&&alvo.isContentEditable))return;
+        if(e.key.length!==1&&e.key!=='Enter')return;
+        const c=$('ce-op-chave'), r=$('ce-op-rastreio');
+        if(!c||!c.offsetParent)return;     // janela de bipagem fechada
+        (pendenteRastreio&&r&&r.offsetParent?r:c).focus();
+      }catch(_){}
+    },true);
   }
 
   // Salva de verdade, no romaneio, tudo que foi bipado nesta janela operacional.
@@ -11169,6 +11195,9 @@ async function finalizarRomaneioColeta(){
       return false;
     }
     ceFinalizarRomaneioColetaEmAndamento = true;
+
+    // V226: antes de salvar, espera a fila de bipagem terminar (até 20 s) para não deixar leitura de fora.
+    try{ for(let i=0;i<200&&typeof ceFilaBipRodando!=='undefined'&&(ceFilaBipRodando||ceFilaBip.length);i++) await new Promise(r=>setTimeout(r,100)); }catch(_){}
 
     const rom = window.ceRomaneioOperacao;
     const romaneioId = rom?.id || rom?.romaneio_id;
@@ -12123,7 +12152,6 @@ async function finalizarRomaneioColeta(){
  // Quando as observações carregam/mudam (Via Leitor), repinta a coluna OBSERVAÇÃO do histórico se ele estiver aberto.
  window.addEventListener('ce-obs-atualizadas',()=>{try{if($('ce-hp-body')&&$('ce-historico-postagens')?.style.display==='block')render();}catch(e){console.warn('[HISTÓRICO OBS]',e)}});
  async function carregar(forcar=false){
-   if(window.CE_ASSINATURA_ONLY) return;   // app Assinatura: não carrega o Histórico
    if(hpCarregando && !forcar) return hpCarregando;
    hpCarregando=(async()=>{
    // V212: primeiro tenta a base compartilhada (uma consulta); só cai no método antigo se ela falhar.
@@ -12817,22 +12845,19 @@ main.main-content > #ce-historico-postagens.ce-nav-visible{display:block!importa
  async function carregarConfig(){
    if(!window.CE_AUTH.session)return;
    let u=[];let t,c,f;
-   // APP CELULAR/geral: usuários, clientes ignorados e feriados disparam junto com o primeiro bloco (antes esperavam um a um)
-   const pU=rest('config_usuarios?select=id,nome,email,tipo,perfil,filial,empresa,ativo,ordem&order=ordem.asc').catch(async()=>{
-     const x=await rest('config_usuarios?select=id,nome,tipo,filial,empresa,ativo,ordem&order=ordem.asc');
-     return (x||[]).map(y=>({...y,email:'',perfil:'OPERACIONAL'}));
-   });
-   const pI=rest('config_clientes_ignorados?select=id,codigo_cliente,observacao,ativo&order=codigo_cliente.asc').catch(()=>[]);
-   const pF=rest('config_feriados?select=id,data,descricao,uf,municipio,ativo,criado_em&order=data.asc').catch(e=>{console.warn('[FERIADOS]',e);return [];});
-   pU.catch(()=>{});
    [t,c,f]=await Promise.all([
      rest('config_transportadoras?select=id,nome,nome_exibicao,cnpj,exige_rastreio,permite_multiplos_volumes,volume_padrao,ativo,ordem&order=ordem.asc'),
      rest('config_cortes?select=id,transportadora_id,filial,hora_corte,tipo_regra,dias_uteis,observacao,ativo'),
      rest('config_filiais?select=id,codigo,empresa,nome,ativo&order=codigo.asc')
    ]);
-   u=await pU;
-   const ign=await pI;
-   const fer=await pF;
+   try{
+     u=await rest('config_usuarios?select=id,nome,email,tipo,perfil,filial,empresa,ativo,ordem&order=ordem.asc');
+   }catch(_e){
+     u=await rest('config_usuarios?select=id,nome,tipo,filial,empresa,ativo,ordem&order=ordem.asc');
+     u=(u||[]).map(x=>({...x,email:'',perfil:'OPERACIONAL'}));
+   }
+   let ign=[];try{ign=await rest('config_clientes_ignorados?select=id,codigo_cliente,observacao,ativo&order=codigo_cliente.asc')}catch(e){}
+   let fer=[];try{fer=await rest('config_feriados?select=id,data,descricao,uf,municipio,ativo,criado_em&order=data.asc')}catch(e){console.warn('[FERIADOS]',e)}
 window.CE_CFG={transportadoras:t||[],cortes:c||[],usuarios:u||[],filiais:f||[],clientes_ignorados:ign||[],feriados:fer||[]};
 // V189h: configuração vazia = sessão/permissão com problema (o banco devolve [] sem erro). Tenta renovar a sessão uma vez
 // e, se continuar vazia, mostra na tela o motivo provável (antes ficava tudo em branco, sem aviso).
@@ -13448,7 +13473,6 @@ try{preencherTransportadoras?.();renderListaTransportadorasModal?.();}catch(e){}
  }
  let viaVoo=null;
  function carregar(opts){
-   if(window.CE_ASSINATURA_ONLY) return Promise.resolve();   // app Assinatura: não carrega o Via Leitor
    if(viaVoo)return viaVoo;
    viaVoo=carregarInterno(opts||{}).finally(()=>{viaVoo=null;});
    return viaVoo;
@@ -13833,7 +13857,6 @@ try{preencherTransportadoras?.();renderListaTransportadorasModal?.();}catch(e){}
    });
  }
  async function carregar(){
-   if(window.CE_ASSINATURA_ONLY) return;   // app Assinatura: sem observações do Via Leitor
    if(!window.CE_AUTH?.session?.access_token||typeof window.CE_REST!=='function')return;
    try{
      const a=await api('observacoes_expedicao?select=filial,nf,pedido,observacao');
@@ -15732,6 +15755,340 @@ if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',
 })();
 </script>
 
+<!-- V227 — PAINEL DIÁRIO DA OPERAÇÃO (aba exclusiva do ADMIN, dentro do Painel da Operação) -->
+<style id="ce-pd-style">
+#ce-pd{display:none;padding:0 0 28px}
+#ce-pd.on{display:block}
+#ce-pd .pd-filtros{display:flex;flex-wrap:wrap;gap:12px;align-items:flex-end;margin:0 0 14px}
+#ce-pd .pd-filtros label{display:block;font-size:10px;font-weight:800;color:#5b6b78;letter-spacing:.04em;margin:0 0 4px}
+#ce-pd .pd-filtros select,#ce-pd .pd-filtros input{height:34px;border:1px solid #bcc8cf;border-radius:5px;padding:0 10px;font-size:12px;background:#fff;color:#17212b}
+#ce-pd .pd-btn{height:34px;border:1px solid #164764;background:#164764;color:#fff;border-radius:5px;padding:0 14px;font-size:11px;font-weight:800;cursor:pointer}
+#ce-pd .pd-btn.sec{background:#fff;color:#164764}
+#ce-pd .pd-msg{font-size:12px;color:#5b6b78;margin:0 0 10px}
+#ce-pd .pd-msg.erro{color:#b42318;background:#fef3f2;border:1px solid #fecdca;border-radius:6px;padding:10px 12px}
+#ce-pd h3{font-size:13px;margin:22px 0 8px;color:#164764;letter-spacing:.02em}
+#ce-pd .pd-wrap{overflow:auto;max-height:68vh;border:1px solid #cfd8de;border-radius:6px;background:#fff}
+#ce-pd table{border-collapse:separate;border-spacing:0;font-size:12px;min-width:100%}
+#ce-pd th,#ce-pd td{padding:6px 10px;border-bottom:1px dotted #cfd8de;border-right:1px dotted #cfd8de;text-align:center;white-space:nowrap}
+#ce-pd thead th{position:sticky;top:0;z-index:3;background:#0b4f8a;color:#fff;font-weight:800}
+#ce-pd thead tr.pd-nomes th{top:26px;background:#d9ead3;color:#274e13}
+#ce-pd .pd-meta-th{font-size:11px}
+#ce-pd td.pd-data{position:sticky;left:0;z-index:2;background:#fff;font-weight:800;text-align:left}
+#ce-pd td.pd-sem{position:sticky;left:96px;z-index:2;background:#fff;text-align:left;color:#44525d}
+#ce-pd thead th.pd-c1{left:0;z-index:4}
+#ce-pd thead th.pd-c2{left:96px;z-index:4}
+#ce-pd tr.pd-fds td{background:#e8f0fb}
+#ce-pd tr.pd-fds td.pd-data,#ce-pd tr.pd-fds td.pd-sem{background:#e8f0fb}
+#ce-pd td.pd-v{font-weight:700;min-width:84px}
+#ce-pd td.pd-ok{background:#6aa84f;color:#10260a}
+#ce-pd td.pd-quase{background:#ffe599;color:#4a3b00}
+#ce-pd td.pd-baixo{background:#e06666;color:#3b0a0a}
+#ce-pd td.pd-tot{font-weight:800;background:#f4f7f9}
+#ce-pd tfoot td{position:sticky;bottom:0;z-index:3;background:#eef3f7;font-weight:800;border-top:2px solid #164764}
+#ce-pd .pd-leg{display:flex;gap:14px;flex-wrap:wrap;font-size:11px;color:#44525d;margin:10px 0 0}
+#ce-pd .pd-leg i{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:5px;vertical-align:-2px}
+#ce-pd table.pd-ind td,#ce-pd table.pd-ind th{text-align:right}
+#ce-pd table.pd-ind td:first-child,#ce-pd table.pd-ind th:first-child{text-align:left}
+#ce-pd table.pd-ind thead th{position:static}
+body.ce-v184-dark #ce-pd .pd-filtros select,body.ce-v184-dark #ce-pd .pd-filtros input{background:#0c141c;color:#e8eef5;border-color:#2d4057}
+body.ce-v184-dark #ce-pd .pd-wrap,body.ce-v184-dark #ce-pd td.pd-data,body.ce-v184-dark #ce-pd td.pd-sem{background:#111a24;color:#e8eef5;border-color:#223142}
+body.ce-v184-dark #ce-pd tr.pd-fds td,body.ce-v184-dark #ce-pd tr.pd-fds td.pd-data,body.ce-v184-dark #ce-pd tr.pd-fds td.pd-sem{background:#16212e}
+body.ce-v184-dark #ce-pd td.pd-tot,body.ce-v184-dark #ce-pd tfoot td{background:#16212e;color:#e8eef5}
+body.ce-v184-dark #ce-pd .pd-msg{color:#b4c1d0}
+#ce-pd .pd-pop{position:absolute;z-index:20;top:100%;left:0;margin-top:4px;width:280px;max-height:380px;overflow:auto;background:#fff;border:1px solid #bcc8cf;border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.18);padding:10px}
+#ce-pd .pd-pop input[type=search]{width:100%;box-sizing:border-box;margin:0 0 8px}
+#ce-pd .pd-pop-acoes{display:flex;gap:6px;margin:0 0 8px}
+#ce-pd .pd-pop-acoes button{flex:1;height:28px;border:1px solid #bcc8cf;background:#f4f7f9;border-radius:5px;font-size:10px;font-weight:800;cursor:pointer;color:#164764}
+#ce-pd .pd-pop-lista{max-height:220px;overflow:auto}
+#ce-pd .pd-pop-lista label{display:flex;gap:8px;align-items:center;padding:5px 2px;font-size:12px;letter-spacing:0;font-weight:600;color:#17212b;margin:0;cursor:pointer}
+#ce-pd .pd-pop-lista input[type=checkbox]{height:16px;width:16px;padding:0;margin:0}
+#ce-pd .pd-pop-lista label{text-transform:none}
+#ce-pd .pd-pop-obs{font-size:10px;color:#5b6b78;margin-top:8px;line-height:1.35}
+#ce-pd tr.pd-tot-row td{background:#eef3f7;border-top:2px solid #164764}
+#ce-pd table.pd-ind td.pd-ok{background:#6aa84f;color:#10260a}
+#ce-pd table.pd-ind td.pd-quase{background:#ffe599;color:#4a3b00}
+#ce-pd table.pd-ind td.pd-baixo{background:#e06666;color:#3b0a0a}
+body.ce-v184-dark #ce-pd .pd-pop{background:#111a24;border-color:#2d4057}
+body.ce-v184-dark #ce-pd .pd-pop-lista label{color:#e8eef5}
+body.ce-v184-dark #ce-pd .pd-pop-acoes button{background:#16212e;color:#e8eef5;border-color:#2d4057}
+body.ce-v184-dark #ce-pd tr.pd-tot-row td{background:#16212e;color:#e8eef5}
+</style>
+<script id="ce-painel-diario">
+(function(){
+'use strict';
+const TZ='America/Sao_Paulo';
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const normNome=s=>String(s??'').normalize('NFD').replace(/[̀-ͯ]/g,'').toLowerCase().replace(/\s+/g,' ').trim();
+const fmtN=n=>Number(n||0).toLocaleString('pt-BR',{maximumFractionDigits:1});
+const ehAdmin=()=>String(window.CE_AUTH?.perfil?.perfil||'').toLowerCase()==='admin';
+const hojeSP=()=>new Intl.DateTimeFormat('en-CA',{timeZone:TZ,year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
+const SEM=['domingo','segunda-feira','terça-feira','quarta-feira','quinta-feira','sexta-feira','sábado'];
+const CHAVE_NOMES='ce_pd_nomes_v1';
+const ST={mes:'',papel:'bipador',filial:'',qtd:'pedidos',cache:new Map(),metas:null,msg:'',erro:'',vista:'',ultimo:null,popAberto:false,busca:''};
+const ultimoDia=(ano,mes)=>new Date(Date.UTC(ano,mes,0)).getUTCDate();
+const dow=iso=>new Date(iso+'T12:00:00Z').getUTCDay();
+const brData=iso=>iso.slice(8,10)+'/'+iso.slice(5,7)+'/'+iso.slice(0,4);
+
+// Nomes fixos escolhidos pelo admin (por papel). Guardados neste navegador.
+function lerNomes(){try{const o=JSON.parse(localStorage.getItem(CHAVE_NOMES)||'{}');return o&&typeof o==='object'?o:{};}catch(_){return {};}}
+function gravarNomes(o){try{localStorage.setItem(CHAVE_NOMES,JSON.stringify(o));}catch(_){}}
+const nomesFixos=()=>{const l=lerNomes()[ST.papel];return Array.isArray(l)?l.filter(x=>x&&x.k):[];};
+function salvarFixos(lista){const o=lerNomes();o[ST.papel]=lista;gravarNomes(o);}
+
+function rest(path,opt){
+  if(typeof window.CE_REST!=='function')return Promise.reject(new Error('conexão com o Supabase ainda não inicializada (faça login e tente novamente)'));
+  return opt?window.CE_REST(path,opt):window.CE_REST(path);
+}
+function msgErro(e){
+  let m=String(e?.message||e||'erro desconhecido');
+  try{const j=JSON.parse(m);m=[j.message,j.details,j.hint].filter(Boolean).join(' — ')||m;}catch(_){}
+  return m;
+}
+async function carregarMetas(){
+  if(ST.metas)return ST.metas;
+  const m=new Map();
+  try{
+    const r=await rest('metas_operacao?select=colaborador,nome,meta_pedidos&order=nome.asc&limit=1000');
+    (r||[]).forEach(x=>{const k=normNome(x.colaborador||x.nome),v=parseInt(x.meta_pedidos,10);if(k&&v>0)m.set(k,v);});
+  }catch(e){console.warn('[PAINEL DIÁRIO] metas',e);}
+  ST.metas=m;return m;
+}
+async function carregarMes(forcar){
+  const [A,M]=ST.mes.split('-').map(Number);
+  const ini=ST.mes+'-01', ult=ST.mes+'-'+String(ultimoDia(A,M)).padStart(2,'0');
+  const hoje=hojeSP(); const fim=ult>hoje?hoje:ult;
+  if(fim<ini)return {linhas:[],ini,fim,ts:Date.now()};
+  const c=ST.cache.get(ST.mes);
+  if(!forcar&&c&&Date.now()-c.ts<300000)return c;
+  const linhas=await rest('rpc/painel_operacao_diario',{method:'POST',body:JSON.stringify({p_ini:ini,p_fim:fim})});
+  const o={linhas:Array.isArray(linhas)?linhas:[],ini,fim,ts:Date.now()};
+  ST.cache.set(ST.mes,o);return o;
+}
+async function atualizar(forcar){
+  if(!ehAdmin()||!ST.vista)return;
+  ST.erro='';ST.msg='Carregando…';render(null);
+  try{
+    const [dados,metas]=await Promise.all([carregarMes(forcar),carregarMetas()]);
+    ST.msg='';ST.ultimo={dados,metas};render(dados,metas);
+  }catch(e){
+    ST.msg='';
+    const m=msgErro(e);
+    ST.erro=/painel_operacao_diario|PGRST202|Could not find|does not exist|404/i.test(m)
+      ? 'A função do painel diário ainda não existe no Supabase. Rode o arquivo bloco_34_painel_operacao_diario.sql no SQL Editor (uma vez) e clique em Atualizar.'
+      : 'Não foi possível carregar o painel: '+m;
+    render(null);
+  }
+}
+function classeMeta(v,meta){
+  if(!(meta>0)||!(v>0))return '';
+  const p=v/meta;
+  return p>=1?'pd-ok':p>=0.6?'pd-quase':'pd-baixo';
+}
+// Agrega os dados do mês para o papel/unidade escolhidos.
+function agregar(dados){
+  const mapa=new Map(),nomes=new Map();
+  const tot={pedidos:new Map(),unidades:new Map(),postagens:new Map()};
+  dados.linhas.forEach(r=>{
+    if(r.papel!==ST.papel)return;
+    if(ST.filial&&String(r.filial)!==ST.filial)return;
+    const k=normNome(r.colaborador);if(!k)return;
+    if(!nomes.has(k))nomes.set(k,r.colaborador);
+    if(!mapa.has(r.dia))mapa.set(r.dia,new Map());
+    const d=mapa.get(r.dia);
+    const o=d.get(k)||{pedidos:0,unidades:0,postagens:0};
+    ['pedidos','unidades','postagens'].forEach(c=>{const v=Number(r[c])||0;o[c]+=v;tot[c].set(k,(tot[c].get(k)||0)+v);});
+    d.set(k,o);
+  });
+  return {mapa,nomes,tot};
+}
+// Colunas: se há nomes fixos, só eles (mesmo sem bipagem no mês); senão, todos que tiveram movimento.
+function escolherColunas(ag,metas){
+  const fixos=nomesFixos();
+  fixos.forEach(x=>{if(!ag.nomes.has(x.k))ag.nomes.set(x.k,x.nome||x.k);});
+  let ks;
+  if(fixos.length)ks=fixos.map(x=>x.k);
+  else ks=[...ag.nomes.keys()].filter(k=>(ag.tot.pedidos.get(k)||0)+(ag.tot.unidades.get(k)||0)+(ag.tot.postagens.get(k)||0)>0);
+  return ks.sort((a,b)=>{const ma=metas.has(a)?0:1,mb=metas.has(b)?0:1;return ma-mb||String(ag.nomes.get(a)).localeCompare(String(ag.nomes.get(b)),'pt-BR');});
+}
+function render(dados,metas){
+  const box=$('ce-pd-corpo');if(!box)return;
+  const msg=$('ce-pd-msg');
+  if(msg){msg.className='pd-msg'+(ST.erro?' erro':'');msg.textContent=ST.erro||ST.msg||'';}
+  atualizarBotaoNomes();
+  if(!dados){box.innerHTML='';return;}
+  const ag=agregar(dados),colunas=escolherColunas(ag,metas);
+  if(!colunas.length){box.innerHTML='<div class="pd-msg">Nenhuma bipagem encontrada neste mês com os filtros escolhidos.</div>';return;}
+  const [A,M]=ST.mes.split('-').map(Number);
+  const mesNome=new Date(Date.UTC(A,M-1,1)).toLocaleDateString('pt-BR',{month:'long',year:'numeric',timeZone:'UTC'}).toUpperCase();
+  const papelTxt=ST.papel==='embalador'?'EMBALADORES':'BIPADORES';
+  const hoje=hojeSP();
+  if(ST.vista==='mensal'){renderMensal(box,ag,colunas,metas,mesNome,papelTxt,hoje);return;}
+  const campo=ST.qtd==='unidades'?'unidades':ST.qtd==='postagens'?'postagens':'pedidos';
+  const comMeta=campo==='pedidos';
+  const nDias=ultimoDia(A,M);
+  let corpo='';
+  for(let d=1;d<=nDias;d++){
+    const iso=ST.mes+'-'+String(d).padStart(2,'0');
+    if(iso>hoje)break;
+    const w=dow(iso),fds=(w===0||w===6);
+    const linha=ag.mapa.get(iso)||new Map();
+    let soma=0;
+    const cels=colunas.map(k=>{
+      const v=linha.get(k)?.[campo]||0;soma+=v;
+      return `<td class="pd-v ${comMeta?classeMeta(v,metas.get(k)):''}">${v>0?fmtN(v):''}</td>`;
+    }).join('');
+    corpo+=`<tr class="${fds?'pd-fds':''}"><td class="pd-data">${brData(iso)}</td><td class="pd-sem">${SEM[w]}</td>${cels}<td class="pd-v pd-tot">${soma>0?fmtN(soma):''}</td></tr>`;
+  }
+  const head1=colunas.map(k=>`<th class="pd-meta-th">${comMeta&&metas.has(k)?fmtN(metas.get(k)):''}</th>`).join('');
+  const head2=colunas.map(k=>`<th>${esc(String(ag.nomes.get(k)).toUpperCase())}</th>`).join('');
+  const totalCol=ag.tot[campo];
+  const totalGeral=colunas.reduce((s,k)=>s+(totalCol.get(k)||0),0);
+  const foot=colunas.map(k=>`<td>${fmtN(totalCol.get(k)||0)}</td>`).join('');
+  const rotulo={pedidos:'PEDIDOS',unidades:'UNIDADES (PEÇAS)',postagens:'POSTAGENS (NFs BIPADAS)'}[campo];
+  box.innerHTML=
+    `<h3>PAINEL DIÁRIO — ${esc(mesNome)} · ${papelTxt} · ${rotulo}</h3>`+
+    `<div class="pd-wrap"><table><thead>`+
+      `<tr><th class="pd-c1" rowspan="2" colspan="2" style="min-width:226px">Data</th>${head1}<th rowspan="2">TOTAL DO DIA</th></tr>`+
+      `<tr class="pd-nomes">${head2}</tr></thead><tbody>${corpo}</tbody>`+
+      `<tfoot><tr><td colspan="2" style="text-align:left">TOTAL DO MÊS</td>${foot}<td>${fmtN(totalGeral)}</td></tr></tfoot></table></div>`+
+    (comMeta?`<div class="pd-leg"><span><i style="background:#6aa84f"></i>bateu a meta</span><span><i style="background:#ffe599"></i>60% a 99% da meta</span><span><i style="background:#e06666"></i>abaixo de 60%</span><span>O número no topo da coluna é a meta diária (definida no Painel dos Colaboradores).</span></div>`
+            :`<div class="pd-leg"><span>As cores de meta só aparecem quando a quantidade é “Pedidos”.</span></div>`);
+}
+function renderMensal(box,ag,colunas,metas,mesNome,papelTxt,hoje){
+  const linhas=colunas.map(k=>{
+    const ped=ag.tot.pedidos.get(k)||0,uni=ag.tot.unidades.get(k)||0,pos=ag.tot.postagens.get(k)||0;
+    let dias=0,naMeta=0;const meta=metas.get(k)||0;
+    ag.mapa.forEach(d=>{const v=d.get(k)?.pedidos||0;if(v>0){dias++;if(meta>0&&v>=meta)naMeta++;}});
+    return {k,nome:ag.nomes.get(k),ped,uni,pos,dias,media:dias?ped/dias:0,meta,naMeta};
+  }).sort((a,b)=>b.ped-a.ped);
+  const T=linhas.reduce((t,r)=>({ped:t.ped+r.ped,uni:t.uni+r.uni,pos:t.pos+r.pos}),{ped:0,uni:0,pos:0});
+  const corpo=linhas.map(r=>{
+    const cls=classeMeta(r.media,r.meta);
+    return `<tr><td><b>${esc(r.nome)}</b></td><td><b>${fmtN(r.ped)}</b></td><td>${fmtN(r.uni)}</td><td>${fmtN(r.pos)}</td><td>${r.dias}</td><td class="${cls}">${fmtN(r.media)}</td><td>${r.meta?fmtN(r.meta):'—'}</td><td>${r.meta?r.naMeta+' de '+r.dias:'—'}</td></tr>`;
+  }).join('');
+  box.innerHTML=
+    `<h3>INDICADOR MENSAL — ${esc(mesNome)} · ${papelTxt} · SOMA DO MÊS DE CADA COLABORADOR</h3>`+
+    `<div class="pd-wrap" style="max-height:none"><table class="pd-ind"><thead><tr><th>Colaborador</th><th>Pedidos</th><th>Unidades</th><th>Postagens</th><th>Dias com bipagem</th><th>Média de pedidos/dia</th><th>Meta diária</th><th>Dias na meta</th></tr></thead><tbody>${corpo}`+
+    `<tr class="pd-tot-row"><td><b>TOTAL</b></td><td><b>${fmtN(T.ped)}</b></td><td><b>${fmtN(T.uni)}</b></td><td><b>${fmtN(T.pos)}</b></td><td></td><td></td><td></td><td></td></tr></tbody></table></div>`+
+    `<div class="pd-leg"><span><i style="background:#6aa84f"></i>média na meta</span><span><i style="background:#ffe599"></i>60% a 99%</span><span><i style="background:#e06666"></i>abaixo de 60%</span><span>Mês até ${esc(brData(hoje<ST.mes+'-31'&&hoje.slice(0,7)===ST.mes?hoje:ST.mes+'-'+String(ultimoDia(...ST.mes.split('-').map(Number))).padStart(2,'0')))}.</span></div>`;
+}
+// ───────── seletor de nomes fixos ─────────
+function candidatos(){
+  const m=new Map();
+  nomesFixos().forEach(x=>m.set(x.k,x.nome||x.k));
+  (ST.ultimo?.dados?.linhas||[]).forEach(r=>{if(r.papel!==ST.papel)return;const k=normNome(r.colaborador);if(k&&!m.has(k))m.set(k,r.colaborador);});
+  (ST.ultimo?.metas||new Map()).forEach((v,k)=>{if(!m.has(k))m.set(k,k.replace(/\b\w/g,c=>c.toUpperCase()));});
+  return [...m.entries()].sort((a,b)=>String(a[1]).localeCompare(String(b[1]),'pt-BR'));
+}
+function atualizarBotaoNomes(){
+  const b=$('ce-pd-nomes-btn');if(!b)return;
+  const n=nomesFixos().length;
+  b.textContent=n?`${n} selecionado${n>1?'s':''} ▾`:'Todos ▾';
+}
+function desenharPop(){
+  const pop=$('ce-pd-pop');if(!pop)return;
+  pop.style.display=ST.popAberto?'block':'none';
+  if(!ST.popAberto)return;
+  const sel=new Set(nomesFixos().map(x=>x.k));
+  const q=normNome(ST.busca);
+  const lista=candidatos().filter(([k,n])=>!q||normNome(n).includes(q));
+  pop.innerHTML=
+    `<input type="search" id="ce-pd-busca" placeholder="Buscar nome…" value="${esc(ST.busca)}">`+
+    `<div class="pd-pop-acoes"><button type="button" data-pd-todos="1">Marcar todos</button><button type="button" data-pd-limpar="1">Limpar (mostrar todos)</button></div>`+
+    `<div class="pd-pop-lista">${lista.length?lista.map(([k,n])=>`<label><input type="checkbox" data-pd-k="${esc(k)}" data-pd-n="${esc(n)}" ${sel.has(k)?'checked':''}> ${esc(n)}</label>`).join(''):'<i>Nenhum nome neste mês.</i>'}</div>`+
+    `<div class="pd-pop-obs">Os nomes marcados ficam sempre visíveis (mesmo sem bipagem no mês) e a escolha fica salva neste navegador. Nada marcado = mostra todos.</div>`;
+  const bu=$('ce-pd-busca');
+  if(bu){bu.oninput=()=>{ST.busca=bu.value;const p=bu.selectionStart;desenharPop();const nb=$('ce-pd-busca');if(nb){nb.focus();nb.setSelectionRange(p,p);}};}
+}
+function aoMarcar(cb){
+  const k=cb.dataset.pdK,n=cb.dataset.pdN;
+  let l=nomesFixos().filter(x=>x.k!==k);
+  if(cb.checked)l.push({k,nome:n});
+  salvarFixos(l);rerender();
+}
+function rerender(){atualizarBotaoNomes();if(ST.ultimo)render(ST.ultimo.dados,ST.ultimo.metas);}
+
+function montar(){
+  const view=$('view-painel');if(!view)return false;
+  if($('ce-pd'))return true;
+  ST.mes=hojeSP().slice(0,7);
+  const box=document.createElement('div');box.id='ce-pd';
+  box.innerHTML=
+   `<div class="pd-filtros">
+      <div><label>MÊS</label><div style="display:flex;gap:6px"><button type="button" class="pd-btn sec" id="ce-pd-ant" title="Mês anterior">‹</button><input type="month" id="ce-pd-mes" value="${ST.mes}"><button type="button" class="pd-btn sec" id="ce-pd-prox" title="Próximo mês">›</button></div></div>
+      <div><label>BIPAGEM</label><select id="ce-pd-papel"><option value="bipador">Quem bipou (bipador)</option><option value="embalador">Quem embalou (embalador)</option></select></div>
+      <div><label>UNIDADE</label><select id="ce-pd-filial"><option value="">Todas</option><option>0101</option><option>0102</option><option>1020</option></select></div>
+      <div id="ce-pd-qtd-box"><label>QUANTIDADE</label><select id="ce-pd-qtd"><option value="pedidos">Pedidos</option><option value="unidades">Unidades (peças)</option><option value="postagens">Postagens (NFs bipadas)</option></select></div>
+      <div style="position:relative"><label>COLABORADORES</label><button type="button" class="pd-btn sec" id="ce-pd-nomes-btn" style="min-width:140px;text-align:left">Todos ▾</button><div id="ce-pd-pop" class="pd-pop" style="display:none"></div></div>
+      <button type="button" class="pd-btn" id="ce-pd-atualizar">Atualizar</button>
+    </div>
+    <div id="ce-pd-msg" class="pd-msg"></div>
+    <div id="ce-pd-corpo"></div>`;
+  view.appendChild(box);
+  const mudou=()=>{ST.papel=$('ce-pd-papel').value;ST.filial=$('ce-pd-filial').value;ST.qtd=$('ce-pd-qtd').value;ST.busca='';desenharPop();rerender();};
+  ['ce-pd-papel','ce-pd-filial','ce-pd-qtd'].forEach(id=>$(id).onchange=mudou);
+  $('ce-pd-mes').onchange=()=>{const v=$('ce-pd-mes').value;if(/^\d{4}-\d{2}$/.test(v)){ST.mes=v;atualizar(false);}};
+  const mover=n=>{const [a,m]=ST.mes.split('-').map(Number);const d=new Date(Date.UTC(a,m-1+n,1));ST.mes=d.toISOString().slice(0,7);$('ce-pd-mes').value=ST.mes;atualizar(false);};
+  $('ce-pd-ant').onclick=()=>mover(-1);$('ce-pd-prox').onclick=()=>mover(1);
+  $('ce-pd-atualizar').onclick=()=>{ST.metas=null;atualizar(true);};
+  $('ce-pd-nomes-btn').onclick=e=>{e.stopPropagation();ST.popAberto=!ST.popAberto;desenharPop();};
+  $('ce-pd-pop').addEventListener('click',e=>{
+    e.stopPropagation();
+    const cb=e.target.closest('input[data-pd-k]');
+    if(cb){aoMarcar(cb);return;}
+    if(e.target.closest('[data-pd-limpar]')){salvarFixos([]);desenharPop();rerender();return;}
+    if(e.target.closest('[data-pd-todos]')){
+      const q=normNome(ST.busca);
+      const todos=candidatos().filter(([k,n])=>!q||normNome(n).includes(q)).map(([k,n])=>({k,nome:n}));
+      const ja=new Map(nomesFixos().map(x=>[x.k,x]));todos.forEach(x=>ja.set(x.k,x));
+      salvarFixos([...ja.values()]);desenharPop();rerender();return;
+    }
+  });
+  document.addEventListener('click',()=>{if(ST.popAberto){ST.popAberto=false;desenharPop();}});
+  return true;
+}
+const partesOriginais=()=>['.ce-pn-filtros','#ce-pn-msg','#ce-pn-corpo'].map(s=>document.querySelector('#view-painel '+s)).filter(Boolean);
+function mostrar(vista){   // 'diario' | 'mensal' | ''
+  ST.vista=vista;ST.popAberto=false;desenharPop();
+  const pd=$('ce-pd');
+  if(pd)pd.classList.toggle('on',!!vista);
+  $('ce-pd-aba')?.classList.toggle('on',vista==='diario');
+  $('ce-pd-aba-m')?.classList.toggle('on',vista==='mensal');
+  const q=$('ce-pd-qtd-box');if(q)q.style.display=vista==='mensal'?'none':'';
+  partesOriginais().forEach(el=>{el.style.display=vista?'none':'';});
+  if(vista){document.querySelectorAll('#view-painel [data-pn-aba]').forEach(b=>b.classList.remove('on'));atualizar(false);}
+}
+// As abas só existem para ADMIN; para qualquer outro perfil são removidas.
+function garantirAba(){
+  if(!montar())return;
+  const tabs=document.querySelector('#view-painel .ce-pn-tabs');if(!tabs)return;
+  if(!ehAdmin()){
+    $('ce-pd-aba')?.remove();$('ce-pd-aba-m')?.remove();
+    if(ST.vista)mostrar('');
+    return;
+  }
+  if(!$('ce-pd-aba')){
+    const mk=(id,txt,v)=>{const b=document.createElement('button');b.type='button';b.className='ce-pn-tab';b.id=id;b.textContent=txt;b.onclick=()=>mostrar(v);tabs.appendChild(b);return b;};
+    mk('ce-pd-aba','Painel Diário (Admin)','diario');
+    mk('ce-pd-aba-m','Indicador Mensal (Admin)','mensal');
+    tabs.querySelectorAll('[data-pn-aba]').forEach(b=>b.addEventListener('click',()=>{if(ST.vista)mostrar('');}));
+  }
+}
+function iniciar(){
+  garantirAba();
+  const orig=window.CE_AO_CLICAR_MENU;
+  window.CE_AO_CLICAR_MENU=function(view){
+    const r=typeof orig==='function'?orig.apply(this,arguments):undefined;
+    if(view==='painel'){try{garantirAba();}catch(e){console.error('[PAINEL DIÁRIO]',e);}}
+    return r;
+  };
+}
+window.CE_PAINEL_DIARIO={atualizar,garantirAba,_st:ST};
+if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',iniciar);else iniciar();
+})();
+</script>
+
 <!-- V185 — ajustes leves + modo escuro completo -->
 
 
@@ -16274,223 +16631,7 @@ body.ce-v184-dark .empty .big{filter:grayscale(.3) brightness(.9)}
   setInterval(()=>{ if(window.ceFilialTravadaAtual&&window.ceFilialTravadaAtual()) aplicarTrava(); },3000);
 })();
 </script>
-<style id="ce-celular-sem-rolagem-lateral">
-html,body{overflow-x:hidden!important;max-width:100vw}
-body.ce-assinatura-only .main-content,body.ce-assinatura-only #view-assinatura,body.ce-assinatura-only .app-shell{max-width:100vw!important;min-width:0!important;margin-left:0!important}
-body.ce-assinatura-only .app-shell{display:block!important;grid-template-columns:1fr!important}
-body.ce-assinatura-only .main-content{padding-left:12px!important;padding-right:12px!important;width:100%!important;box-sizing:border-box}
-body.ce-assinatura-only .topbar,body.ce-assinatura-only header.topbar,body.ce-assinatura-only .sidebar,body.ce-assinatura-only #assinatura-filtro-empresa,body.ce-assinatura-only #view-assinatura .toolbar{display:none!important}
-</style>
-<!-- APP ASSINATURA (V206): mesma base da Central atual (login por empresa, renovação de sessão, carga enxuta) abrindo só na tela de assinatura do celular -->
-<style id="ce-mobile-assinatura-only">
-  body.ce-assinatura-only nav.main-nav,
-  body.ce-assinatura-only #btn-abrir-configuracoes,
-  body.ce-assinatura-only #ce-admin-modal {display:none!important}
-  body.ce-assinatura-only main.main-content > .view:not(#view-assinatura),
-  body.ce-assinatura-only main.main-content > #ce-historico-postagens {display:none!important}
-  body.ce-assinatura-only #view-assinatura {display:block!important}
-  @media all{
-    body.ce-assinatura-only .main-content{padding:10px!important}
-    body.ce-assinatura-only .topbar{padding-left:12px!important;padding-right:12px!important}
-  }
-</style>
-<script>
-(function(){
-  function ativar(){
-    document.body.classList.add('ce-assinatura-only');
-    try{
-      if(typeof window.ceTrocarAbaInstantanea==='function') window.ceTrocarAbaInstantanea('assinatura');
-      if(typeof window.CE_AO_CLICAR_MENU==='function') window.CE_AO_CLICAR_MENU('assinatura');
-    }catch(e){console.warn('[ASSINATURA MOBILE]',e)}
-  }
-  document.addEventListener('DOMContentLoaded',ativar);
-  window.addEventListener('load',()=>setTimeout(ativar,300));
-  new MutationObserver(()=>{if(document.body&&!document.body.classList.contains('ce-assinatura-only'))ativar()})
-    .observe(document.documentElement,{childList:true,subtree:true});
-})();
-</script>
-<style id="ce-assinatura-mobile-simples">
-@media all{
-  body.ce-assinatura-only .topbar,
-  body.ce-assinatura-only .sidebar,
-  body.ce-assinatura-only nav,
-  body.ce-assinatura-only #assinatura-filtro-empresa,
-  body.ce-assinatura-only #view-assinatura .toolbar,
-  body.ce-assinatura-only #btn-voltar-lista,
-  body.ce-assinatura-only .manifest-head .no-print,
-  body.ce-assinatura-only .barcode {display:none!important}
-  body.ce-assinatura-only .main-content{padding:12px!important;margin:0!important}
-  body.ce-assinatura-only #view-assinatura{display:block!important}
-  body.ce-assinatura-only .section-title h2{font-size:22px}
-  body.ce-assinatura-only .manifest{border-radius:16px;overflow:hidden}
-  body.ce-assinatura-only .manifest-head{padding:16px!important;min-height:auto!important}
-  body.ce-assinatura-only .manifest-head .lbl{display:none}
-  body.ce-assinatura-only .manifest-head .rid{font-size:13px!important;opacity:.8}
-  body.ce-assinatura-only .manifest-transportadora .nome{font-size:21px!important}
-  body.ce-assinatura-only .manifest-meta{display:grid!important;grid-template-columns:1fr 1fr!important;gap:8px!important;padding:12px!important}
-  body.ce-assinatura-only .manifest-meta>div:first-child,
-  body.ce-assinatura-only .manifest-meta>div:nth-child(2){display:none!important}
-  body.ce-assinatura-only .manifest-meta>div{border:1px solid var(--border);border-radius:12px;padding:12px!important}
-  body.ce-assinatura-only .manifest-meta b{font-size:11px!important}
-  body.ce-assinatura-only .manifest-body{padding:12px!important}
-  body.ce-assinatura-only .grid2{grid-template-columns:1fr!important}
-  body.ce-assinatura-only .sigpad-wrap{margin-top:12px}
-  body.ce-assinatura-only #sigcanvas{min-height:220px!important}
-  body.ce-assinatura-only .btn-row{display:grid!important;grid-template-columns:110px 1fr!important;gap:8px!important}
-  body.ce-assinatura-only .btn-row .btn{width:100%;min-height:50px}
-  .ce-mobile-nfs{margin:0 0 14px;border:1px solid var(--border);border-radius:12px;padding:12px;background:var(--surface-2)}
-  .ce-mobile-nfs summary{font-weight:800;cursor:pointer}
-  .ce-mobile-nfs-lista{display:flex;flex-wrap:wrap;gap:7px;margin-top:10px}
-  .ce-mobile-nfs-lista span{padding:6px 9px;border:1px solid var(--border);border-radius:8px;font-size:12px;font-weight:700;background:var(--surface)}
-}
-</style>
-<script id="ce-assinatura-mobile-route">
-document.addEventListener('DOMContentLoaded',()=>{
-  document.body.classList.add('ce-assinatura-only');
-  setTimeout(()=>{
-    try{
-      document.querySelectorAll('.view').forEach(v=>v.classList.remove('active'));
-      const v=document.getElementById('view-assinatura');
-      if(v){v.classList.add('active');v.style.display='block'}
-      if(typeof renderListaAbertos==='function') renderListaAbertos();
-    }catch(e){console.warn(e)}
-  },500);
-});
-</script>
-<style id="ce-assinaturas-tema-claro">
-:root, html, body, body.ce-assinatura-only {
-  color-scheme: light !important;
-  --bg: #f5f7fa !important;
-  --surface: #ffffff !important;
-  --surface-2: #f7f8fa !important;
-  --card: #ffffff !important;
-  --text: #111827 !important;
-  --muted: #667085 !important;
-  --border: #dfe3e8 !important;
-}
-html, body, body.ce-assinatura-only, body.ce-assinatura-only .app-shell {
-  background: #f5f7fa !important;
-  color: #111827 !important;
-}
-body.ce-assinatura-only .card,
-body.ce-assinatura-only .manifest,
-body.ce-assinatura-only .manifest-body,
-body.ce-assinatura-only .manifest-meta,
-body.ce-assinatura-only .ce-mobile-nfs,
-body.ce-assinatura-only .ce-mobile-nfs-lista span,
-body.ce-assinatura-only .sigpad-wrap,
-body.ce-assinatura-only #assinatura-lista,
-body.ce-assinatura-only #assinatura-detalhe {
-  background: #ffffff !important;
-  color: #111827 !important;
-  border-color: #dfe3e8 !important;
-}
-body.ce-assinatura-only input,
-body.ce-assinatura-only select,
-body.ce-assinatura-only textarea {
-  background: #ffffff !important;
-  color: #111827 !important;
-  border-color: #cfd5dc !important;
-}
-body.ce-assinatura-only input::placeholder,
-body.ce-assinatura-only textarea::placeholder { color:#98a2b3 !important; }
-body.ce-assinatura-only #sigcanvas,
-body.ce-assinatura-only canvas {
-  background: #ffffff !important;
-}
-body.ce-assinatura-only .manifest-head {
-  background: #f8fafc !important;
-  color: #111827 !important;
-  border-color: #dfe3e8 !important;
-}
-body.ce-assinatura-only .manifest-meta > div {
-  background: #ffffff !important;
-  color: #111827 !important;
-  border-color: #dfe3e8 !important;
-}
-body.ce-assinatura-only label,
-body.ce-assinatura-only .lbl,
-body.ce-assinatura-only .nome,
-body.ce-assinatura-only b,
-body.ce-assinatura-only strong,
-body.ce-assinatura-only summary { color:#111827 !important; }
-</style>
-<script>
-(function(){
-  function ceForcarAssinaturasClaro(){
-    document.documentElement.style.colorScheme='light';
-    document.documentElement.removeAttribute('data-theme');
-    document.body && document.body.removeAttribute('data-theme');
-    try { localStorage.setItem('theme','light'); } catch(e) {}
-    var meta=document.querySelector('meta[name="theme-color"]');
-    if(meta) meta.setAttribute('content','#f5f7fa');
-  }
-  if(document.readyState==='loading') document.addEventListener('DOMContentLoaded',ceForcarAssinaturasClaro);
-  else ceForcarAssinaturasClaro();
-})();
-</script>
-<style id="ce-celular-sair">
-#ce-cel-barra{display:none}
-body.ce-assinatura-only #ce-cel-barra.ativa{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:0 0 12px;padding:8px 12px;border:1px solid var(--border,#dfe3e8);border-radius:12px;background:#fff;color:#111827;font-size:13px}
-body.ce-assinatura-only #ce-cel-barra .ce-cel-quem{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:700}
-body.ce-assinatura-only #ce-cel-barra button{flex-shrink:0;min-height:40px;padding:0 16px;border:1px solid #cfd5dc;border-radius:10px;background:#fff;color:#111827;font-weight:800;font-size:13px;cursor:pointer}
-body.ce-assinatura-only #ce-cel-barra button.confirmar{background:#b42318;border-color:#b42318;color:#fff}
-</style>
-<script id="ce-celular-sair-js">
-(function(){
-  let barra=null,timer=null;
-  function criar(){
-    const main=document.querySelector('main.main-content');
-    if(!main)return null;
-    const b=document.createElement('div');b.id='ce-cel-barra';
-    b.innerHTML='<span class="ce-cel-quem"></span><button type="button" id="ce-cel-sair">Sair</button>';
-    main.prepend(b);
-    const btn=b.querySelector('#ce-cel-sair');
-    btn.addEventListener('click',()=>{
-      // 1º toque pede confirmação (evita sair sem querer); 2º toque sai e volta para a tela de login
-      if(!btn.classList.contains('confirmar')){
-        btn.classList.add('confirmar');btn.textContent='Confirmar saída';
-        clearTimeout(timer);timer=setTimeout(()=>{btn.classList.remove('confirmar');btn.textContent='Sair'},4000);
-        return;
-      }
-      try{
-        ['ce_auth_session_v1','expedicao_filial_inicial','expedicao_resumo_filial'].forEach(k=>localStorage.removeItem(k));
-      }catch(e){}
-      location.reload();
-    });
-    return b;
-  }
-  function atualizar(){
-    const perfil=window.CE_AUTH&&window.CE_AUTH.perfil;
-    if(!barra)barra=document.getElementById('ce-cel-barra')||criar();
-    if(!barra)return;
-    if(perfil){
-      barra.classList.add('ativa');
-      barra.querySelector('.ce-cel-quem').textContent=String(perfil.usuario||perfil.email||perfil.nome||'');
-    }else barra.classList.remove('ativa');
-  }
-  document.addEventListener('DOMContentLoaded',atualizar);
-  setInterval(atualizar,700);
-})();
-</script>
-<script id="ce-celular-zoom-desktop">
-/* Se o Chrome do celular abrir o site em "Versão para computador" (largura ~980px, letras minúsculas),
-   amplia a página para o tamanho de celular. Em modo normal não faz nada. */
-(function(){
-  function ajustar(){
-    try{
-      var sw=Math.min(screen.width,screen.height),iw=window.innerWidth,el=document.documentElement;
-      var toque=(navigator.maxTouchPoints||0)>0;
-      if(toque&&sw>0&&sw<=600&&iw>sw*1.4){el.style.zoom=String(iw/sw);}
-      else if(el.style.zoom){el.style.zoom='';}
-    }catch(e){}
-  }
-  ajustar();
-  window.addEventListener('resize',ajustar);
-  window.addEventListener('orientationchange',function(){setTimeout(ajustar,300)});
-})();
-</script>
-<div id="ce-build-badge" title="Versão do arquivo em uso" style="position:fixed;left:6px;bottom:4px;z-index:2147483600;font:10px/1 system-ui,sans-serif;color:#64748b;background:rgba(255,255,255,.75);padding:2px 6px;border-radius:4px;pointer-events:none">Celular V225 · 02/12 b</div>
+<div id="ce-build-badge" title="Versão do arquivo em uso" style="position:fixed;left:6px;bottom:4px;z-index:2147483600;font:10px/1 system-ui,sans-serif;color:#64748b;background:rgba(255,255,255,.75);padding:2px 6px;border-radius:4px;pointer-events:none">V223 · 06/11</div>
 <script>
 /* V199 — AVISO VISUAL À PROVA DE NAVEGADOR: se o Chrome estiver bloqueando as caixas de diálogo
    ("Impedir que esta página crie diálogos adicionais"), alert() volta na hora sem mostrar nada e o operador
