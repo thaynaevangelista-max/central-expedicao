@@ -1,4 +1,5 @@
 <!DOCTYPE html>
+<!-- APP CELULAR V225: Central V225 + tela única de assinatura (romaneio: transportadora, NFs, volumes; dados do motorista/cliente; assinatura). Carrega só romaneios pendentes de assinatura; mostra quantidade de NFs e volumes (sem lista de NFs); não carrega Histórico, Via Leitor nem observações. -->
 <!-- V225: (1) motoboy CANCELADO no site dos motoboys = status "Cancelado" no Histórico e some do Via Leitor (rode o bloco 33); (2) observação rápida "Correção de NF" no Via Leitor: a NF some da lista e o Histórico mostra o status "Correção de NF". -->
 <!-- V178: Histórico consulta postagens diretamente no Supabase por NF+filial para definir coletado -->
 <!-- V223: "Gerado por" só aparece depois que o romaneio é finalizado; romaneio aberto mostra "—". -->
@@ -61,8 +62,25 @@
 <html lang="pt-BR">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1">
-<title>V189 — Central de Expedição</title>
+<script>window.CE_ASSINATURA_ONLY=true;</script>
+<meta name="viewport" content="width=device-width, initial-scale=1, minimum-scale=1, maximum-scale=1, viewport-fit=cover">
+<!-- APP CELULAR (PWA): permite "Instalar aplicativo" no Chrome e "Adicionar à Tela de Início" no iPhone -->
+<link rel="manifest" href="./manifest.webmanifest">
+<meta name="theme-color" content="#121A24">
+<link rel="icon" type="image/png" href="./icon-192.png">
+<link rel="apple-touch-icon" href="./icon-192.png">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Assinaturas">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<script>
+if('serviceWorker' in navigator){
+  window.addEventListener('load',function(){
+    navigator.serviceWorker.register('./sw.js').catch(function(e){console.warn('[PWA] service worker não registrado',e)});
+  });
+}
+</script>
+<title>Assinatura de Retirada — Central de Expedição</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600;700&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <style>
@@ -3830,7 +3848,40 @@
     counters.romaneio=Math.max(0,...numsR);
     counters.postagem=postagens.length;
   }
+  // APP CELULAR: carrega SÓ os romaneios pendentes de assinatura (e as NFs deles, uma vez só) — não a janela de 30 dias da Central.
+  async function ceCargaCelular(){
+    const rs=await ceOpPaginar('romaneios?select='+CE_ROM_COLS+'&status=eq.aguardando_assinatura&order=criado_em.asc,id.asc');
+    const antigos=new Map(romaneios.map(r=>[r.uuid,r]));
+    const porUuid=new Map(),novosRom=[],faltam=[];
+    for(const x of rs){
+      const velho=antigos.get(x.id);
+      if(velho&&!ceRomSujo(velho)&&(velho.itens||[]).length){
+        const itens=velho.itens,ass=velho.assinatura;
+        Object.assign(velho,ceMapRom(x));velho.itens=itens;velho.assinatura=ass||null;
+        novosRom.push(velho);porUuid.set(x.id,velho);
+      }else{
+        const r=ceMapRom(x);novosRom.push(r);porUuid.set(x.id,r);faltam.push(x.id);
+      }
+    }
+    const codigosMantidos=new Set(novosRom.filter(r=>!faltam.includes(r.uuid)).map(r=>r.id));
+    let novasPost=postagens.filter(p=>codigosMantidos.has(p.romaneio_id));
+    for(let i=0;i<faltam.length;i+=30){
+      const ps=await ceOpPaginar('postagens?select='+CE_POST_COLS+'&romaneio_id=in.('+faltam.slice(i,i+30).join(',')+')&order=criado_em.asc,id.asc');
+      for(const x of ps){
+        const rom=porUuid.get(x.romaneio_id);
+        const p=ceMapPost(x,rom);
+        if(rom&&!rom.itens.includes(p.id))rom.itens.push(p.id);
+        novasPost.push(p);
+      }
+    }
+    romaneios=novosRom;postagens=novasPost;
+    CE_SNAP.rom.clear();CE_SNAP.post.clear();
+    romaneios.forEach(ceMarcarRomLimpo);postagens.forEach(ceMarcarPostLimpo);
+    CE_SYNC.ultimoFull=Date.now();
+    return true;
+  }
   async function ceCargaCompleta(){
+    if(window.CE_ASSINATURA_ONLY)return ceCargaCelular();
     const J=ceJanelaIni();
     const [rs,ps0]=await Promise.all([
       // V203: romaneios da janela OU ainda não assinados (abertos/pendentes nunca ficam de fora)
@@ -6894,6 +6945,7 @@ $$('[data-ciencia-transporte]',host).forEach(btn=>{
   }
   async function ceEnriquecerItensRomaneioXmls(itens){
     const lista=Array.isArray(itens)?itens:[];
+    if(window.CE_ASSINATURA_ONLY) return lista;   // APP CELULAR: sem lista de NFs na tela, não precisa buscar XML de cada NF (era o que demorava ~1 min)
     const faltantes=lista.filter(i=>{
       ceAplicarDadosXmlItem(i);
       return !i.cliente_nome || i.valor_nf===undefined || i.valor_nf===null || i.valor_nf==='';
@@ -7257,7 +7309,7 @@ $$('[data-ciencia-transporte]',host).forEach(btn=>{
             <span class="rid mono">${rom.tipo_retira||rom.tipo==='retira' ? 'NF '+escapeHtml(rom.nf_retira||itens[0]?.nf||'—') : escapeHtml(rom.id)}</span>
             <span class="badge badge-aberto">${rom.tipo_retira||rom.tipo==='retira' ? 'AGUARDANDO RETIRADA' : 'AGUARDANDO'}</span>
           </div>
-          <div class="info"><b>${escapeHtml((rom.empresa||empresaAtual).toUpperCase())}</b> · ${rom.tipo_retira||rom.tipo==='retira' ? 'Tipo: <b>RETIRA</b> · Bipado por: <b>'+escapeHtml(rom.bipador_retira||itens[0]?.bipador||'—')+'</b>' : 'Transportadora: <b>'+escapeHtml(rom.transportadora||rom.motorista||'—')+'</b> · Saída: '+escapeHtml(rom.data)} · ${itens.length} volume(s)</div>
+          <div class="info"><b>${escapeHtml((rom.empresa||empresaAtual).toUpperCase())}</b> · ${rom.tipo_retira||rom.tipo==='retira' ? 'Tipo: <b>RETIRA</b> · Bipado por: <b>'+escapeHtml(rom.bipador_retira||itens[0]?.bipador||'—')+'</b>' : 'Transportadora: <b>'+escapeHtml(rom.transportadora||rom.motorista||'—')+'</b> · Saída: '+escapeHtml(rom.data)} · ${itens.length} NF(s) · ${itens.reduce((a,p)=>a+(parseInt(p.volumes??p.volume??1,10)||1),0)} volume(s)</div>
         </div>`;
       }).join('');
     }
@@ -7574,6 +7626,9 @@ $$('[data-ciencia-transporte]',host).forEach(btn=>{
         <tbody>${linhas || '<tr><td colspan="6" class="empty">Sem itens</td></tr>'}</tbody>
       </table>`;
     }
+
+    // APP CELULAR: sem lista de NFs (só a quantidade e o total de volumes, que já aparecem no resumo).
+    if(window.CE_ASSINATURA_ONLY) tabela='';
 
     // ---- bloco de retirada / assinatura ----
     let sigSection='';
@@ -12068,6 +12123,7 @@ async function finalizarRomaneioColeta(){
  // Quando as observações carregam/mudam (Via Leitor), repinta a coluna OBSERVAÇÃO do histórico se ele estiver aberto.
  window.addEventListener('ce-obs-atualizadas',()=>{try{if($('ce-hp-body')&&$('ce-historico-postagens')?.style.display==='block')render();}catch(e){console.warn('[HISTÓRICO OBS]',e)}});
  async function carregar(forcar=false){
+   if(window.CE_ASSINATURA_ONLY) return;   // app Assinatura: não carrega o Histórico
    if(hpCarregando && !forcar) return hpCarregando;
    hpCarregando=(async()=>{
    // V212: primeiro tenta a base compartilhada (uma consulta); só cai no método antigo se ela falhar.
@@ -12761,19 +12817,22 @@ main.main-content > #ce-historico-postagens.ce-nav-visible{display:block!importa
  async function carregarConfig(){
    if(!window.CE_AUTH.session)return;
    let u=[];let t,c,f;
+   // APP CELULAR/geral: usuários, clientes ignorados e feriados disparam junto com o primeiro bloco (antes esperavam um a um)
+   const pU=rest('config_usuarios?select=id,nome,email,tipo,perfil,filial,empresa,ativo,ordem&order=ordem.asc').catch(async()=>{
+     const x=await rest('config_usuarios?select=id,nome,tipo,filial,empresa,ativo,ordem&order=ordem.asc');
+     return (x||[]).map(y=>({...y,email:'',perfil:'OPERACIONAL'}));
+   });
+   const pI=rest('config_clientes_ignorados?select=id,codigo_cliente,observacao,ativo&order=codigo_cliente.asc').catch(()=>[]);
+   const pF=rest('config_feriados?select=id,data,descricao,uf,municipio,ativo,criado_em&order=data.asc').catch(e=>{console.warn('[FERIADOS]',e);return [];});
+   pU.catch(()=>{});
    [t,c,f]=await Promise.all([
      rest('config_transportadoras?select=id,nome,nome_exibicao,cnpj,exige_rastreio,permite_multiplos_volumes,volume_padrao,ativo,ordem&order=ordem.asc'),
      rest('config_cortes?select=id,transportadora_id,filial,hora_corte,tipo_regra,dias_uteis,observacao,ativo'),
      rest('config_filiais?select=id,codigo,empresa,nome,ativo&order=codigo.asc')
    ]);
-   try{
-     u=await rest('config_usuarios?select=id,nome,email,tipo,perfil,filial,empresa,ativo,ordem&order=ordem.asc');
-   }catch(_e){
-     u=await rest('config_usuarios?select=id,nome,tipo,filial,empresa,ativo,ordem&order=ordem.asc');
-     u=(u||[]).map(x=>({...x,email:'',perfil:'OPERACIONAL'}));
-   }
-   let ign=[];try{ign=await rest('config_clientes_ignorados?select=id,codigo_cliente,observacao,ativo&order=codigo_cliente.asc')}catch(e){}
-   let fer=[];try{fer=await rest('config_feriados?select=id,data,descricao,uf,municipio,ativo,criado_em&order=data.asc')}catch(e){console.warn('[FERIADOS]',e)}
+   u=await pU;
+   const ign=await pI;
+   const fer=await pF;
 window.CE_CFG={transportadoras:t||[],cortes:c||[],usuarios:u||[],filiais:f||[],clientes_ignorados:ign||[],feriados:fer||[]};
 // V189h: configuração vazia = sessão/permissão com problema (o banco devolve [] sem erro). Tenta renovar a sessão uma vez
 // e, se continuar vazia, mostra na tela o motivo provável (antes ficava tudo em branco, sem aviso).
@@ -13389,6 +13448,7 @@ try{preencherTransportadoras?.();renderListaTransportadorasModal?.();}catch(e){}
  }
  let viaVoo=null;
  function carregar(opts){
+   if(window.CE_ASSINATURA_ONLY) return Promise.resolve();   // app Assinatura: não carrega o Via Leitor
    if(viaVoo)return viaVoo;
    viaVoo=carregarInterno(opts||{}).finally(()=>{viaVoo=null;});
    return viaVoo;
@@ -13773,6 +13833,7 @@ try{preencherTransportadoras?.();renderListaTransportadorasModal?.();}catch(e){}
    });
  }
  async function carregar(){
+   if(window.CE_ASSINATURA_ONLY) return;   // app Assinatura: sem observações do Via Leitor
    if(!window.CE_AUTH?.session?.access_token||typeof window.CE_REST!=='function')return;
    try{
      const a=await api('observacoes_expedicao?select=filial,nf,pedido,observacao');
@@ -16213,7 +16274,223 @@ body.ce-v184-dark .empty .big{filter:grayscale(.3) brightness(.9)}
   setInterval(()=>{ if(window.ceFilialTravadaAtual&&window.ceFilialTravadaAtual()) aplicarTrava(); },3000);
 })();
 </script>
-<div id="ce-build-badge" title="Versão do arquivo em uso" style="position:fixed;left:6px;bottom:4px;z-index:2147483600;font:10px/1 system-ui,sans-serif;color:#64748b;background:rgba(255,255,255,.75);padding:2px 6px;border-radius:4px;pointer-events:none">V223 · 06/11</div>
+<style id="ce-celular-sem-rolagem-lateral">
+html,body{overflow-x:hidden!important;max-width:100vw}
+body.ce-assinatura-only .main-content,body.ce-assinatura-only #view-assinatura,body.ce-assinatura-only .app-shell{max-width:100vw!important;min-width:0!important;margin-left:0!important}
+body.ce-assinatura-only .app-shell{display:block!important;grid-template-columns:1fr!important}
+body.ce-assinatura-only .main-content{padding-left:12px!important;padding-right:12px!important;width:100%!important;box-sizing:border-box}
+body.ce-assinatura-only .topbar,body.ce-assinatura-only header.topbar,body.ce-assinatura-only .sidebar,body.ce-assinatura-only #assinatura-filtro-empresa,body.ce-assinatura-only #view-assinatura .toolbar{display:none!important}
+</style>
+<!-- APP ASSINATURA (V206): mesma base da Central atual (login por empresa, renovação de sessão, carga enxuta) abrindo só na tela de assinatura do celular -->
+<style id="ce-mobile-assinatura-only">
+  body.ce-assinatura-only nav.main-nav,
+  body.ce-assinatura-only #btn-abrir-configuracoes,
+  body.ce-assinatura-only #ce-admin-modal {display:none!important}
+  body.ce-assinatura-only main.main-content > .view:not(#view-assinatura),
+  body.ce-assinatura-only main.main-content > #ce-historico-postagens {display:none!important}
+  body.ce-assinatura-only #view-assinatura {display:block!important}
+  @media all{
+    body.ce-assinatura-only .main-content{padding:10px!important}
+    body.ce-assinatura-only .topbar{padding-left:12px!important;padding-right:12px!important}
+  }
+</style>
+<script>
+(function(){
+  function ativar(){
+    document.body.classList.add('ce-assinatura-only');
+    try{
+      if(typeof window.ceTrocarAbaInstantanea==='function') window.ceTrocarAbaInstantanea('assinatura');
+      if(typeof window.CE_AO_CLICAR_MENU==='function') window.CE_AO_CLICAR_MENU('assinatura');
+    }catch(e){console.warn('[ASSINATURA MOBILE]',e)}
+  }
+  document.addEventListener('DOMContentLoaded',ativar);
+  window.addEventListener('load',()=>setTimeout(ativar,300));
+  new MutationObserver(()=>{if(document.body&&!document.body.classList.contains('ce-assinatura-only'))ativar()})
+    .observe(document.documentElement,{childList:true,subtree:true});
+})();
+</script>
+<style id="ce-assinatura-mobile-simples">
+@media all{
+  body.ce-assinatura-only .topbar,
+  body.ce-assinatura-only .sidebar,
+  body.ce-assinatura-only nav,
+  body.ce-assinatura-only #assinatura-filtro-empresa,
+  body.ce-assinatura-only #view-assinatura .toolbar,
+  body.ce-assinatura-only #btn-voltar-lista,
+  body.ce-assinatura-only .manifest-head .no-print,
+  body.ce-assinatura-only .barcode {display:none!important}
+  body.ce-assinatura-only .main-content{padding:12px!important;margin:0!important}
+  body.ce-assinatura-only #view-assinatura{display:block!important}
+  body.ce-assinatura-only .section-title h2{font-size:22px}
+  body.ce-assinatura-only .manifest{border-radius:16px;overflow:hidden}
+  body.ce-assinatura-only .manifest-head{padding:16px!important;min-height:auto!important}
+  body.ce-assinatura-only .manifest-head .lbl{display:none}
+  body.ce-assinatura-only .manifest-head .rid{font-size:13px!important;opacity:.8}
+  body.ce-assinatura-only .manifest-transportadora .nome{font-size:21px!important}
+  body.ce-assinatura-only .manifest-meta{display:grid!important;grid-template-columns:1fr 1fr!important;gap:8px!important;padding:12px!important}
+  body.ce-assinatura-only .manifest-meta>div:first-child,
+  body.ce-assinatura-only .manifest-meta>div:nth-child(2){display:none!important}
+  body.ce-assinatura-only .manifest-meta>div{border:1px solid var(--border);border-radius:12px;padding:12px!important}
+  body.ce-assinatura-only .manifest-meta b{font-size:11px!important}
+  body.ce-assinatura-only .manifest-body{padding:12px!important}
+  body.ce-assinatura-only .grid2{grid-template-columns:1fr!important}
+  body.ce-assinatura-only .sigpad-wrap{margin-top:12px}
+  body.ce-assinatura-only #sigcanvas{min-height:220px!important}
+  body.ce-assinatura-only .btn-row{display:grid!important;grid-template-columns:110px 1fr!important;gap:8px!important}
+  body.ce-assinatura-only .btn-row .btn{width:100%;min-height:50px}
+  .ce-mobile-nfs{margin:0 0 14px;border:1px solid var(--border);border-radius:12px;padding:12px;background:var(--surface-2)}
+  .ce-mobile-nfs summary{font-weight:800;cursor:pointer}
+  .ce-mobile-nfs-lista{display:flex;flex-wrap:wrap;gap:7px;margin-top:10px}
+  .ce-mobile-nfs-lista span{padding:6px 9px;border:1px solid var(--border);border-radius:8px;font-size:12px;font-weight:700;background:var(--surface)}
+}
+</style>
+<script id="ce-assinatura-mobile-route">
+document.addEventListener('DOMContentLoaded',()=>{
+  document.body.classList.add('ce-assinatura-only');
+  setTimeout(()=>{
+    try{
+      document.querySelectorAll('.view').forEach(v=>v.classList.remove('active'));
+      const v=document.getElementById('view-assinatura');
+      if(v){v.classList.add('active');v.style.display='block'}
+      if(typeof renderListaAbertos==='function') renderListaAbertos();
+    }catch(e){console.warn(e)}
+  },500);
+});
+</script>
+<style id="ce-assinaturas-tema-claro">
+:root, html, body, body.ce-assinatura-only {
+  color-scheme: light !important;
+  --bg: #f5f7fa !important;
+  --surface: #ffffff !important;
+  --surface-2: #f7f8fa !important;
+  --card: #ffffff !important;
+  --text: #111827 !important;
+  --muted: #667085 !important;
+  --border: #dfe3e8 !important;
+}
+html, body, body.ce-assinatura-only, body.ce-assinatura-only .app-shell {
+  background: #f5f7fa !important;
+  color: #111827 !important;
+}
+body.ce-assinatura-only .card,
+body.ce-assinatura-only .manifest,
+body.ce-assinatura-only .manifest-body,
+body.ce-assinatura-only .manifest-meta,
+body.ce-assinatura-only .ce-mobile-nfs,
+body.ce-assinatura-only .ce-mobile-nfs-lista span,
+body.ce-assinatura-only .sigpad-wrap,
+body.ce-assinatura-only #assinatura-lista,
+body.ce-assinatura-only #assinatura-detalhe {
+  background: #ffffff !important;
+  color: #111827 !important;
+  border-color: #dfe3e8 !important;
+}
+body.ce-assinatura-only input,
+body.ce-assinatura-only select,
+body.ce-assinatura-only textarea {
+  background: #ffffff !important;
+  color: #111827 !important;
+  border-color: #cfd5dc !important;
+}
+body.ce-assinatura-only input::placeholder,
+body.ce-assinatura-only textarea::placeholder { color:#98a2b3 !important; }
+body.ce-assinatura-only #sigcanvas,
+body.ce-assinatura-only canvas {
+  background: #ffffff !important;
+}
+body.ce-assinatura-only .manifest-head {
+  background: #f8fafc !important;
+  color: #111827 !important;
+  border-color: #dfe3e8 !important;
+}
+body.ce-assinatura-only .manifest-meta > div {
+  background: #ffffff !important;
+  color: #111827 !important;
+  border-color: #dfe3e8 !important;
+}
+body.ce-assinatura-only label,
+body.ce-assinatura-only .lbl,
+body.ce-assinatura-only .nome,
+body.ce-assinatura-only b,
+body.ce-assinatura-only strong,
+body.ce-assinatura-only summary { color:#111827 !important; }
+</style>
+<script>
+(function(){
+  function ceForcarAssinaturasClaro(){
+    document.documentElement.style.colorScheme='light';
+    document.documentElement.removeAttribute('data-theme');
+    document.body && document.body.removeAttribute('data-theme');
+    try { localStorage.setItem('theme','light'); } catch(e) {}
+    var meta=document.querySelector('meta[name="theme-color"]');
+    if(meta) meta.setAttribute('content','#f5f7fa');
+  }
+  if(document.readyState==='loading') document.addEventListener('DOMContentLoaded',ceForcarAssinaturasClaro);
+  else ceForcarAssinaturasClaro();
+})();
+</script>
+<style id="ce-celular-sair">
+#ce-cel-barra{display:none}
+body.ce-assinatura-only #ce-cel-barra.ativa{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:0 0 12px;padding:8px 12px;border:1px solid var(--border,#dfe3e8);border-radius:12px;background:#fff;color:#111827;font-size:13px}
+body.ce-assinatura-only #ce-cel-barra .ce-cel-quem{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:700}
+body.ce-assinatura-only #ce-cel-barra button{flex-shrink:0;min-height:40px;padding:0 16px;border:1px solid #cfd5dc;border-radius:10px;background:#fff;color:#111827;font-weight:800;font-size:13px;cursor:pointer}
+body.ce-assinatura-only #ce-cel-barra button.confirmar{background:#b42318;border-color:#b42318;color:#fff}
+</style>
+<script id="ce-celular-sair-js">
+(function(){
+  let barra=null,timer=null;
+  function criar(){
+    const main=document.querySelector('main.main-content');
+    if(!main)return null;
+    const b=document.createElement('div');b.id='ce-cel-barra';
+    b.innerHTML='<span class="ce-cel-quem"></span><button type="button" id="ce-cel-sair">Sair</button>';
+    main.prepend(b);
+    const btn=b.querySelector('#ce-cel-sair');
+    btn.addEventListener('click',()=>{
+      // 1º toque pede confirmação (evita sair sem querer); 2º toque sai e volta para a tela de login
+      if(!btn.classList.contains('confirmar')){
+        btn.classList.add('confirmar');btn.textContent='Confirmar saída';
+        clearTimeout(timer);timer=setTimeout(()=>{btn.classList.remove('confirmar');btn.textContent='Sair'},4000);
+        return;
+      }
+      try{
+        ['ce_auth_session_v1','expedicao_filial_inicial','expedicao_resumo_filial'].forEach(k=>localStorage.removeItem(k));
+      }catch(e){}
+      location.reload();
+    });
+    return b;
+  }
+  function atualizar(){
+    const perfil=window.CE_AUTH&&window.CE_AUTH.perfil;
+    if(!barra)barra=document.getElementById('ce-cel-barra')||criar();
+    if(!barra)return;
+    if(perfil){
+      barra.classList.add('ativa');
+      barra.querySelector('.ce-cel-quem').textContent=String(perfil.usuario||perfil.email||perfil.nome||'');
+    }else barra.classList.remove('ativa');
+  }
+  document.addEventListener('DOMContentLoaded',atualizar);
+  setInterval(atualizar,700);
+})();
+</script>
+<script id="ce-celular-zoom-desktop">
+/* Se o Chrome do celular abrir o site em "Versão para computador" (largura ~980px, letras minúsculas),
+   amplia a página para o tamanho de celular. Em modo normal não faz nada. */
+(function(){
+  function ajustar(){
+    try{
+      var sw=Math.min(screen.width,screen.height),iw=window.innerWidth,el=document.documentElement;
+      var toque=(navigator.maxTouchPoints||0)>0;
+      if(toque&&sw>0&&sw<=600&&iw>sw*1.4){el.style.zoom=String(iw/sw);}
+      else if(el.style.zoom){el.style.zoom='';}
+    }catch(e){}
+  }
+  ajustar();
+  window.addEventListener('resize',ajustar);
+  window.addEventListener('orientationchange',function(){setTimeout(ajustar,300)});
+})();
+</script>
+<div id="ce-build-badge" title="Versão do arquivo em uso" style="position:fixed;left:6px;bottom:4px;z-index:2147483600;font:10px/1 system-ui,sans-serif;color:#64748b;background:rgba(255,255,255,.75);padding:2px 6px;border-radius:4px;pointer-events:none">Celular V225 · 02/12 b</div>
 <script>
 /* V199 — AVISO VISUAL À PROVA DE NAVEGADOR: se o Chrome estiver bloqueando as caixas de diálogo
    ("Impedir que esta página crie diálogos adicionais"), alert() volta na hora sem mostrar nada e o operador
