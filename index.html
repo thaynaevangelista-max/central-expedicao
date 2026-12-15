@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- V227: Painel Diário (aba exclusiva do ADMIN no Painel da Operação): matriz dia x colaborador com cores de meta, filtros de bipagem/unidade/quantidade e indicador mensal (rode o bloco 34) em abas Diário e Mensal separadas, com nomes fixos selecionáveis. Inclui V226 (bipagem em fila) e V225. -->
+<!-- V230: coleta manual sempre no dia do faturamento. V229: "Postar manual" dentro do editar do Via Leitor + menu Postagem manual (admin: filial + pedido/NF). V227: Painel Diário (aba exclusiva do ADMIN no Painel da Operação): matriz dia x colaborador com cores de meta, filtros de bipagem/unidade/quantidade e indicador mensal (rode o bloco 34) em abas Diário e Mensal separadas, com nomes fixos selecionáveis. Inclui V226 (bipagem em fila) e V225. -->
 <!-- V226: bipagem de postagens em FILA — leituras rápidas não se perdem (campo não trava mais durante a consulta) e o rastreio sempre vai para a NF certa. Inclui tudo da V225. -->
 <!-- V225: (1) motoboy CANCELADO no site dos motoboys = status "Cancelado" no Histórico e some do Via Leitor (rode o bloco 33); (2) observação rápida "Correção de NF" no Via Leitor: a NF some da lista e o Histórico mostra o status "Correção de NF". -->
 <!-- V178: Histórico consulta postagens diretamente no Supabase por NF+filial para definir coletado -->
@@ -2461,6 +2461,10 @@
   <button class="tab-btn" data-view="painel">
     <svg viewBox="0 0 24 24" fill="none"><rect x="3" y="3" width="7" height="9" rx="1" stroke="currentColor" stroke-width="1.8"/><rect x="14" y="3" width="7" height="5" rx="1" stroke="currentColor" stroke-width="1.8"/><rect x="14" y="12" width="7" height="9" rx="1" stroke="currentColor" stroke-width="1.8"/><rect x="3" y="16" width="7" height="5" rx="1" stroke="currentColor" stroke-width="1.8"/></svg>
     Painel da Operação
+  </button>
+  <button class="tab-btn pm-oculto" data-view="postmanual" id="ce-nav-pm">
+    <svg viewBox="0 0 24 24" fill="none"><path d="M4 20h4L19 9a2.1 2.1 0 0 0-3-3L5 17v3Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M13.5 7.5l3 3" stroke="currentColor" stroke-width="1.8"/></svg>
+    Postagem manual
   </button>
 </nav>
 
@@ -12738,7 +12742,7 @@ main.main-content > #ce-historico-postagens.ce-nav-visible{display:block!importa
 </style>
 <script id="ce-nav-zero-delay">
 (function(){
-  const MAP={resumo:'view-resumo',bipados:'view-bipados',importarxml:'view-importarxml',romaneio:'view-romaneio',assinatura:'view-assinatura',painel:'view-painel'};
+  const MAP={resumo:'view-resumo',bipados:'view-bipados',importarxml:'view-importarxml',romaneio:'view-romaneio',assinatura:'view-assinatura',painel:'view-painel',postmanual:'view-postmanual'};
   let atual='resumo';
   function mostrar(view){
     atual=view;
@@ -15209,7 +15213,7 @@ function construirModelo(raw,f,ctx){
   const casaFilial=fil=>!f.filial||fil===f.filial;
   const naJanela=v=>{if(!v)return false;const t=new Date(v).getTime();return t>=iniMs&&t<fimMs;};
 
-  const prod=(raw.prod||[]).map(p=>porId.get(p.id)).filter(p=>casaFilial(p._filial));
+  const prod=(raw.prod||[]).map(p=>porId.get(p.id)).filter(p=>casaFilial(p._filial)&&!/^POSTAGEM MANUAL/i.test(String(p.bipador||'')));
   const coletTodas=(raw.colet||[]).map(p=>porId.get(p.id));
   const coletDia=coletTodas.filter(p=>casaFilial(p._filial)&&naJanela(p.coleta_em));
 
@@ -15892,7 +15896,7 @@ function agregar(dados){
   dados.linhas.forEach(r=>{
     if(r.papel!==ST.papel)return;
     if(ST.filial&&String(r.filial)!==ST.filial)return;
-    const k=normNome(r.colaborador);if(!k)return;
+    const k=normNome(r.colaborador);if(!k||k.startsWith('postagem manual'))return;
     if(!nomes.has(k))nomes.set(k,r.colaborador);
     if(!mapa.has(r.dia))mapa.set(r.dia,new Map());
     const d=mapa.get(r.dia);
@@ -16018,7 +16022,7 @@ function montar(){
    `<div class="pd-filtros">
       <div><label>MÊS</label><div style="display:flex;gap:6px"><button type="button" class="pd-btn sec" id="ce-pd-ant" title="Mês anterior">‹</button><input type="month" id="ce-pd-mes" value="${ST.mes}"><button type="button" class="pd-btn sec" id="ce-pd-prox" title="Próximo mês">›</button></div></div>
       <div><label>BIPAGEM</label><select id="ce-pd-papel"><option value="bipador">Quem bipou (bipador)</option><option value="embalador">Quem embalou (embalador)</option></select></div>
-      <div><label>UNIDADE</label><select id="ce-pd-filial"><option value="">Todas</option><option>0101</option><option>0102</option><option>1020</option></select></div>
+      <div><label>FILIAL</label><select id="ce-pd-filial"><option value="">Todas</option><option>0101</option><option>0102</option><option>1020</option></select></div>
       <div id="ce-pd-qtd-box"><label>QUANTIDADE</label><select id="ce-pd-qtd"><option value="pedidos">Pedidos</option><option value="unidades">Unidades (peças)</option><option value="postagens">Postagens (NFs bipadas)</option></select></div>
       <div style="position:relative"><label>COLABORADORES</label><button type="button" class="pd-btn sec" id="ce-pd-nomes-btn" style="min-width:140px;text-align:left">Todos ▾</button><div id="ce-pd-pop" class="pd-pop" style="display:none"></div></div>
       <button type="button" class="pd-btn" id="ce-pd-atualizar">Atualizar</button>
@@ -16085,6 +16089,275 @@ function iniciar(){
   };
 }
 window.CE_PAINEL_DIARIO={atualizar,garantirAba,_st:ST};
+if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',iniciar);else iniciar();
+})();
+</script>
+
+<!-- V228 — POSTAGEM MANUAL (pedido que já saiu e ninguém postou) -->
+<style id="ce-pm-style">
+.ce-pm-btn,.ce-pm-obs{height:26px;border:1px solid #0d6efd;background:#fff;color:#0b5ed7;border-radius:5px;padding:0 10px;font-size:11px;font-weight:800;cursor:pointer;white-space:nowrap}
+.ce-pm-btn:hover,.ce-pm-obs:hover{background:#0d6efd;color:#fff}
+#ce-pm-ov{position:fixed;inset:0;z-index:100000;background:rgba(10,20,30,.55);display:none;align-items:center;justify-content:center;padding:16px}
+#ce-pm-ov.on{display:flex}
+#ce-pm-box{background:#fff;color:#17212b;border-radius:10px;width:min(460px,100%);padding:20px 22px;box-shadow:0 18px 50px rgba(0,0,0,.35);font-size:13px}
+#ce-pm-box h3{margin:0 0 4px;font-size:16px;color:#164764}
+#ce-pm-box .pm-ref{color:#44525d;margin:0 0 14px;line-height:1.4}
+#ce-pm-box .pm-grid{display:grid;grid-template-columns:1.5fr 1fr .8fr;gap:10px;margin:0 0 12px}
+#ce-pm-box label{display:block;font-size:10px;font-weight:800;color:#5b6b78;letter-spacing:.04em;margin:0 0 4px}
+#ce-pm-box input[readonly]{background:#eef2f5;color:#44525d;cursor:not-allowed}
+#ce-pm-box input{width:100%;box-sizing:border-box;height:34px;border:1px solid #bcc8cf;border-radius:5px;padding:0 8px;font-size:13px}
+#ce-pm-box .pm-aviso{background:#fff8e1;border:1px solid #f3d27a;border-radius:6px;padding:9px 11px;font-size:12px;line-height:1.4;margin:0 0 12px;color:#5c4400}
+#ce-pm-box .pm-erro{color:#b42318;font-size:12px;margin:0 0 10px;min-height:0}
+#ce-pm-box .pm-acoes{display:flex;gap:8px;justify-content:flex-end}
+#ce-pm-box .pm-acoes button{height:36px;border-radius:6px;padding:0 16px;font-weight:800;font-size:12px;cursor:pointer;border:1px solid #164764}
+#ce-pm-ok{background:#164764;color:#fff}
+#ce-pm-cancel{background:#fff;color:#164764}
+#ce-pm-ok[disabled]{opacity:.6;cursor:wait}
+body.ce-v184-dark #ce-pm-box{background:#111a24;color:#e8eef5}
+body.ce-v184-dark #ce-pm-box input{background:#0c141c;color:#e8eef5;border-color:#2d4057}
+body.ce-v184-dark #ce-pm-box .pm-ref{color:#b4c1d0}
+body.ce-v184-dark #ce-pm-cancel{background:#16212e;color:#e8eef5}
+nav.main-nav #ce-nav-pm.pm-oculto,#ce-nav-pm.pm-oculto{display:none!important}
+.ce-pm-obs{height:34px!important;font-size:12px!important;margin-right:auto}
+#view-postmanual{padding:0 0 28px}
+#view-postmanual .pm-tit h2{margin:0 0 2px;font-size:20px;color:#164764}
+#view-postmanual .pm-tit p{margin:0 0 16px;color:#5b6b78;font-size:12px}
+#view-postmanual .pm-filtros{display:flex;flex-wrap:wrap;gap:12px;align-items:flex-end;margin:0 0 14px}
+#view-postmanual .pm-filtros label{display:block;font-size:10px;font-weight:800;color:#5b6b78;letter-spacing:.04em;margin:0 0 4px}
+#view-postmanual .pm-filtros select,#view-postmanual .pm-filtros input{height:36px;border:1px solid #bcc8cf;border-radius:5px;padding:0 10px;font-size:13px;background:#fff;color:#17212b}
+#view-postmanual .pm-filtros input{width:260px}
+#view-postmanual .pm-go{height:36px;border:1px solid #164764;background:#164764;color:#fff;border-radius:5px;padding:0 18px;font-size:12px;font-weight:800;cursor:pointer}
+#view-postmanual .pm-msg{font-size:12px;color:#5b6b78;margin:0 0 10px}
+#view-postmanual .pm-msg.erro{color:#b42318;background:#fef3f2;border:1px solid #fecdca;border-radius:6px;padding:10px 12px}
+#view-postmanual .pm-wrap{overflow:auto;border:1px solid #cfd8de;border-radius:6px;background:#fff}
+#view-postmanual table{border-collapse:collapse;width:100%;font-size:12px}
+#view-postmanual th{background:#0b4f8a;color:#fff;padding:8px 10px;text-align:left;font-weight:800;white-space:nowrap}
+#view-postmanual td{padding:8px 10px;border-bottom:1px dotted #cfd8de;white-space:nowrap}
+#view-postmanual .pm-sit{font-weight:800}
+#view-postmanual .pm-sit.ok{color:#15803d}
+#view-postmanual .pm-sit.pend{color:#b45309}
+body.ce-v184-dark #view-postmanual .pm-filtros select,body.ce-v184-dark #view-postmanual .pm-filtros input{background:#0c141c;color:#e8eef5;border-color:#2d4057}
+body.ce-v184-dark #view-postmanual .pm-wrap{background:#111a24;color:#e8eef5;border-color:#223142}
+body.ce-v184-dark #view-postmanual td{border-color:#223142}
+</style>
+<script id="ce-postagem-manual">
+(function(){
+'use strict';
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const TZ='America/Sao_Paulo';
+const partesSP=()=>{const p=Object.fromEntries(new Intl.DateTimeFormat('en-CA',{timeZone:TZ,year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).formatToParts(new Date()).map(x=>[x.type,x.value]));return {data:`${p.year}-${p.month}-${p.day}`,hora:`${p.hour}:${p.minute}`};};
+const soDig=v=>String(v??'').replace(/\D/g,'').replace(/^0+/,'');
+const ehAdmin=()=>String(window.CE_AUTH?.perfil?.perfil||'').toLowerCase()==='admin';
+const brData=v=>{const m=String(v||'').match(/^(\d{4})-(\d{2})-(\d{2})/);return m?`${m[3]}/${m[2]}/${m[1]}`:'—';};
+let item=null,gravando=false,aposGravar=null;
+
+function rest(path,opt){
+  if(typeof window.CE_REST!=='function')return Promise.reject(new Error('conexão com o Supabase não inicializada (faça login e tente novamente)'));
+  return opt?window.CE_REST(path,opt):window.CE_REST(path);
+}
+function msgErro(e){let m=String(e?.message||e||'erro');try{const j=JSON.parse(m);m=[j.message,j.details,j.hint].filter(Boolean).join(' — ')||m;}catch(_){}return m;}
+
+// ───────── janela de confirmação (usada pelo Via Leitor e pelo menu) ─────────
+function montarModal(){
+  if($('ce-pm-ov'))return;
+  const ov=document.createElement('div');ov.id='ce-pm-ov';
+  ov.innerHTML=`<div id="ce-pm-box" role="dialog" aria-modal="true">
+    <h3>Postar manualmente e marcar como coletado</h3>
+    <p class="pm-ref" id="ce-pm-ref"></p>
+    <div class="pm-grid">
+      <div><label>DATA DA COLETA (DIA DO FATURAMENTO)</label><input type="date" id="ce-pm-data"></div>
+      <div><label>HORA</label><input type="time" id="ce-pm-hora"></div>
+      <div><label>VOLUMES</label><input type="number" id="ce-pm-vol" min="1" step="1"></div>
+    </div>
+    <div class="pm-aviso" id="ce-pm-aviso"></div>
+    <div class="pm-erro" id="ce-pm-erro"></div>
+    <div class="pm-acoes"><button type="button" id="ce-pm-cancel">Cancelar</button><button type="button" id="ce-pm-ok">Postar e marcar coletado</button></div>
+  </div>`;
+  document.body.appendChild(ov);
+  $('ce-pm-cancel').onclick=fechar;
+  ov.addEventListener('mousedown',e=>{if(e.target===ov)fechar();});
+  document.addEventListener('keydown',e=>{if(e.key==='Escape'&&ov.classList.contains('on')&&!gravando)fechar();});
+  $('ce-pm-ok').onclick=confirmar;
+}
+function fechar(){const ov=$('ce-pm-ov');if(ov)ov.classList.remove('on');item=null;aposGravar=null;}
+function abrirItem(x,cb){
+  if(!window.CE_AUTH?.session&&!window.CE_AUTH?.perfil){alert('Faça login para postar manualmente.');return;}
+  montarModal();item=x;aposGravar=typeof cb==='function'?cb:null;
+  const t=partesSP();
+  // A coleta é sempre no DIA DO FATURAMENTO da NF (data fixa); só a hora pode ser ajustada.
+  const mf=String(x.data_saida_entrada||'').match(/^(\d{4}-\d{2}-\d{2})/);
+  const dataFat=mf?mf[1]:'';
+  let horaFat=String(x.hora_autorizacao||'').slice(0,5);
+  if(!/^\d{2}:\d{2}$/.test(horaFat)){const ma=String(x.data_autorizacao||'').match(/[T ](\d{2}:\d{2})/);horaFat=ma?ma[1]:'';}
+  if(!/^\d{2}:\d{2}$/.test(horaFat)||horaFat==='00:00'){const mh=String(x.data_saida_entrada||'').match(/[T ](\d{2}:\d{2})/);horaFat=mh&&mh[1]!=='00:00'?mh[1]:'12:00';}
+  const dataUsar=dataFat&&dataFat<=t.data?dataFat:t.data;
+  if(dataUsar===t.data&&horaFat>t.hora)horaFat=t.hora;
+  $('ce-pm-ref').innerHTML=`Filial <b>${esc(x.filial)}</b> · NF <b>${esc(x.nf)}</b> · Pedido <b>${esc(x.pedido||'—')}</b><br>${esc(x.cliente_nome||x.cliente_codigo||'')} · ${esc(x.transportadora||'sem transportadora')}`;
+  $('ce-pm-data').value=dataUsar;$('ce-pm-data').max=t.data;$('ce-pm-hora').value=horaFat;
+  $('ce-pm-data').readOnly=!!dataFat;$('ce-pm-data').title=dataFat?'Fixa: dia em que o pedido foi faturado':'';
+  const av=$('ce-pm-aviso');if(av)av.innerHTML=dataFat?`A coleta será gravada no <b>dia do faturamento (${dataFat.slice(8,10)}/${dataFat.slice(5,7)}/${dataFat.slice(0,4)})</b>. Só a hora pode ser ajustada. Fica registrado “POSTAGEM MANUAL” e o seu nome.`:`Esta NF não tem data de faturamento: informe a data da coleta. Fica registrado “POSTAGEM MANUAL” e o seu nome.`;
+  $('ce-pm-vol').value=Math.max(1,parseInt(x.volume,10)||1);
+  $('ce-pm-erro').textContent='';$('ce-pm-ok').disabled=false;$('ce-pm-ok').textContent='Postar e marcar coletado';
+  $('ce-pm-ov').classList.add('on');
+}
+async function confirmar(){
+  if(gravando||!item)return;
+  const x=item,cb=aposGravar,erro=$('ce-pm-erro');erro.textContent='';
+  const data=$('ce-pm-data').value,hora=$('ce-pm-hora').value,vol=parseInt($('ce-pm-vol').value,10);
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(data)||!/^\d{2}:\d{2}$/.test(hora)){erro.textContent='Informe a data e a hora da coleta.';return;}
+  if(!(vol>=1)){erro.textContent='Informe a quantidade de volumes (mínimo 1).';return;}
+  const iso=`${data}T${hora}:00-03:00`;
+  if(new Date(iso).getTime()>Date.now()+5*60000){erro.textContent='A coleta não pode estar no futuro.';return;}
+  gravando=true;const ok=$('ce-pm-ok');ok.disabled=true;ok.textContent='Gravando…';
+  try{
+    const nf=String(x.nf),nfSem=soDig(nf)||nf;
+    const nfs=[...new Set([nf,nfSem])].map(encodeURIComponent).join(',');
+    const ex=await rest(`postagens?select=id,status,coleta_em&filial=eq.${encodeURIComponent(x.filial)}&nf=in.(${nfs})&limit=20`);
+    const agora=new Date().toISOString();
+    const porQuem=String(window.CE_AUTH?.perfil?.nome||window.CE_AUTH?.perfil?.email||window.CE_AUTH?.session?.user?.email||'').trim();
+    if((ex||[]).some(p=>String(p.status||'').toLowerCase()==='coletado'&&p.coleta_em)){
+      throw new Error('Esta NF já está coletada em Postagens.');
+    }
+    if((ex||[]).length){
+      for(const p of ex){
+        await rest(`postagens?id=eq.${encodeURIComponent(p.id)}`,{method:'PATCH',headers:{Prefer:'return=minimal'},body:JSON.stringify({status:'coletado',coleta_em:iso,atualizado_em:agora})});
+      }
+    }else{
+      const row={
+        empresa:String(x.filial)==='1020'?'BBBATERIAS':'EQUIPATECH',
+        filial:String(x.filial),nf:nf,
+        chave_nfe:String(x.chave_nfe||'').replace(/\D/g,'')||null,
+        pedido:x.pedido!=null&&String(x.pedido).trim()?String(x.pedido).trim():null,
+        cliente_nome:x.cliente_nome||null,
+        transporte_original:x.transportadora||null,transporte_romaneio:x.transportadora||null,
+        volume:vol,
+        bipador:'POSTAGEM MANUAL'+(porQuem?' · '+porQuem:''),embalador:null,
+        status:'coletado',bipada_em:iso,coleta_em:iso,criado_em:iso,atualizado_em:agora
+      };
+      await rest('postagens',{method:'POST',headers:{Prefer:'return=minimal'},body:JSON.stringify(row)});
+    }
+    fechar();
+    try{if(typeof window.ceRecarregarBaseOperacional==='function')await window.ceRecarregarBaseOperacional({full:true,force:true});}catch(e){}
+    try{window.CE_VIA_RECARREGAR?.();}catch(e){}
+    try{window.dispatchEvent(new Event('ce-obs-atualizadas'));}catch(e){}
+    try{cb&&cb();}catch(e){}
+  }catch(e){
+    erro.textContent='Não foi possível gravar: '+msgErro(e);
+    ok.disabled=false;ok.textContent='Postar e marcar coletado';
+  }finally{gravando=false;}
+}
+
+// ───────── 1) botão dentro do "editar" (observação) do Via Leitor ─────────
+function itemDaObs(){
+  const ref=($('ceObsRef')?.textContent||'');
+  const m=ref.match(/Filial\s+(\S+)\s*·\s*NF\s+(\S+)/i);if(!m)return null;
+  const lista=Array.isArray(window.ceViaDadosAtuais)?window.ceViaDadosAtuais:[];
+  return lista.find(r=>String(r.filial)===m[1]&&String(r.nf)===m[2])||null;
+}
+function ligarObs(){
+  const foot=document.querySelector('#ceObsTela .ce-foot');if(!foot||$('ce-pm-obs'))return !!$('ce-pm-obs');
+  const b=document.createElement('button');b.type='button';b.id='ce-pm-obs';b.className='ce-pm-obs';b.textContent='Postar manual (já saiu)';b.style.display='none';
+  b.title='O pedido já saiu e ninguém postou: grava como coletado';
+  foot.insertBefore(b,foot.firstChild);
+  const tela=$('ceObsTela');
+  new MutationObserver(()=>{if(tela.classList.contains('ce-show'))b.style.display=itemDaObs()?'':'none';}).observe(tela,{attributes:true,attributeFilter:['class']});
+  b.onclick=()=>{const x=itemDaObs();if(!x)return;$('ceObsFechar')?.click();abrirItem(x);};
+  return true;
+}
+
+// ───────── 2) menu "Postagem manual" (só admin): filial + pedido ou NF ─────────
+const SEL='filial,nf,pedido,chave_nfe,cliente_codigo,cliente_nome,transportadora,data_saida_entrada,data_autorizacao,volume,total_unidades';
+let achados=[],sitMap=new Map(),buscando=false;
+function montarView(){
+  if($('view-postmanual'))return;
+  const main=document.querySelector('main.main-content')||document.querySelector('main');if(!main)return;
+  const sec=document.createElement('section');sec.className='view';sec.id='view-postmanual';
+  sec.innerHTML=`<div class="pm-tit"><h2>Postagem manual</h2><p>Para pedidos que já saíram e ficaram sem postar, inclusive os que não aparecem no Via Leitor por terem prazo maior. Somente admin.</p></div>
+  <div class="pm-filtros">
+    <div><label>FILIAL</label><select id="pm-filial"><option value="0101">0101</option><option value="0102">0102</option><option value="1020">1020</option></select></div>
+    <div><label>PEDIDO OU NF</label><input type="text" id="pm-busca" placeholder="Digite o pedido ou a NF" autocomplete="off"></div>
+    <button type="button" class="pm-go" id="pm-buscar">Buscar</button>
+  </div>
+  <div class="pm-msg" id="pm-msg"></div>
+  <div id="pm-res"></div>`;
+  main.appendChild(sec);
+  $('pm-buscar').onclick=buscar;
+  $('pm-busca').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();buscar();}});
+  $('pm-res').addEventListener('click',e=>{
+    const b=e.target.closest('.ce-pm-btn');if(!b)return;
+    const x=achados[+b.dataset.pmIdx];if(x)abrirItem(x,()=>buscar(true));
+  });
+}
+function msg(t,erro){const m=$('pm-msg');if(m){m.textContent=t||'';m.className='pm-msg'+(erro?' erro':'');}}
+const q=v=>'"'+String(v).replace(/\\/g,'\\\\').replace(/"/g,'\\"')+'"';
+async function buscar(manter){
+  if(!ehAdmin()){msg('Somente admin pode usar a postagem manual.',true);return;}
+  if(buscando)return;
+  const fil=$('pm-filial').value,termo=$('pm-busca').value.trim();
+  if(!termo){msg('Digite o pedido ou a NF.',true);return;}
+  buscando=true;if(!manter)msg('Buscando…');
+  try{
+    const dig=soDig(termo);
+    const nfs=[...new Set([termo.replace(/\D/g,''),dig].filter(Boolean))];
+    const cond=[];
+    if(nfs.length)cond.push('nf.in.('+nfs.map(q).join(',')+')');
+    cond.push('pedido.eq.'+q(termo));
+    let lista=await rest(`xmls?select=${SEL}&filial=eq.${encodeURIComponent(fil)}&or=(${encodeURIComponent(cond.join(','))})&order=data_saida_entrada.desc&limit=30`);
+    if(!(lista||[]).length&&dig.length>=3){
+      // não achou exato: tenta NF terminando com o número digitado (ex.: zeros à esquerda)
+      lista=await rest(`xmls?select=${SEL}&filial=eq.${encodeURIComponent(fil)}&nf=like.${encodeURIComponent('*'+dig)}&order=data_saida_entrada.desc&limit=30`);
+    }
+    achados=lista||[];
+    sitMap=new Map();
+    if(achados.length){
+      const nl=[...new Set(achados.flatMap(x=>[String(x.nf),soDig(x.nf)]).filter(Boolean))].map(encodeURIComponent).join(',');
+      const ps=await rest(`postagens?select=nf,status,coleta_em,bipador&filial=eq.${encodeURIComponent(fil)}&nf=in.(${nl})&limit=200`);
+      (ps||[]).forEach(p=>{const k=soDig(p.nf);const a=sitMap.get(k)||[];a.push(p);sitMap.set(k,a);});
+    }
+    desenhar();
+    msg(achados.length?`${achados.length} resultado(s) na filial ${fil}.`:`Nada encontrado na filial ${fil} para “${termo}”. Confira a filial e o número.`,!achados.length);
+  }catch(e){
+    achados=[];desenhar();
+    msg('Não foi possível buscar: '+msgErro(e),true);
+  }finally{buscando=false;}
+}
+function desenhar(){
+  const box=$('pm-res');if(!box)return;
+  if(!achados.length){box.innerHTML='';return;}
+  box.innerHTML=`<div class="pm-wrap"><table><thead><tr><th>FILIAL</th><th>NF</th><th>PEDIDO</th><th>CLIENTE</th><th>TRANSPORTE</th><th>QTD.</th><th>VOL.</th><th>DATA FAT.</th><th>SITUAÇÃO</th><th></th></tr></thead><tbody>`+
+  achados.map((x,i)=>{
+    const ps=sitMap.get(soDig(x.nf))||[];
+    const col=ps.find(p=>String(p.status||'').toLowerCase()==='coletado'&&p.coleta_em);
+    let sit,btn;
+    if(col){sit=`<span class="pm-sit ok">Coletada em ${esc(brData(col.coleta_em))}</span>`;btn='<span style="color:#5b6b78">—</span>';}
+    else{
+      sit=ps.length?'<span class="pm-sit pend">Postada, sem coleta</span>':'<span class="pm-sit pend">Sem postagem</span>';
+      btn=`<button type="button" class="ce-pm-btn" data-pm-idx="${i}">Postar manual</button>`;
+    }
+    return `<tr><td>${esc(x.filial)}</td><td class="mono">${esc(x.nf)}</td><td class="mono">${esc(x.pedido||'—')}</td><td>${esc(x.cliente_nome||x.cliente_codigo||'—')}</td><td>${esc(x.transportadora||'—')}</td><td>${esc(x.total_unidades??'—')}</td><td>${esc(x.volume??'—')}</td><td>${esc(brData(x.data_saida_entrada))}</td><td>${sit}</td><td>${btn}</td></tr>`;
+  }).join('')+`</tbody></table></div>`;
+}
+// O item do menu só aparece para ADMIN.
+function aplicarPerfil(){
+  const b=$('ce-nav-pm');if(!b)return;
+  const adm=ehAdmin();
+  b.classList.toggle('pm-oculto',!adm);
+  if(!adm&&document.getElementById('view-postmanual')?.classList.contains('ce-nav-visible')){
+    try{window.ceTrocarAbaInstantanea?.('resumo');}catch(e){}
+  }
+}
+function iniciar(){
+  montarView();ligarObs();aplicarPerfil();
+  setInterval(()=>{ligarObs();aplicarPerfil();},1500);
+  const orig=window.CE_AO_CLICAR_MENU;
+  window.CE_AO_CLICAR_MENU=function(view){
+    const r=typeof orig==='function'?orig.apply(this,arguments):undefined;
+    if(view==='postmanual'){try{montarView();if(!ehAdmin())window.ceTrocarAbaInstantanea?.('resumo');else setTimeout(()=>$('pm-busca')?.focus(),50);}catch(e){console.error('[POSTAGEM MANUAL]',e);}}
+    return r;
+  };
+}
+window.CE_POSTAGEM_MANUAL={abrirItem,abrir:(f,n)=>{const l=Array.isArray(window.ceViaDadosAtuais)?window.ceViaDadosAtuais:[];const x=l.find(r=>String(r.filial)===String(f)&&String(r.nf)===String(n));if(x)abrirItem(x);}};
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',iniciar);else iniciar();
 })();
 </script>
